@@ -12,7 +12,19 @@
     ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const fecha = (d) => new Date(d).toLocaleDateString('es-AR', { day: 'numeric', month: 'short', year: 'numeric' });
   const diasRestantes = (d) => Math.ceil((new Date(d) - Date.now()) / 864e5);
-  const vigente = (i) => i && !i.revocada && new Date(i.vence_en) > new Date();
+  const estadoInsc = (i) => (i && i.estado) || 'aprobada';
+  const vigente = (i) => i && estadoInsc(i) === 'aprobada' && !i.revocada && new Date(i.vence_en) > new Date();
+  const cuentaPendiente = () => estado.perfil && !estado.perfil.es_admin && (estado.perfil.estado || 'aprobada') !== 'aprobada';
+
+  // Aviso arriba de la página cuando la cuenta todavía no está aprobada
+  function avisoCuenta() {
+    if (!cuentaPendiente()) return '';
+    return estado.perfil.estado === 'rechazada'
+      ? `<div class="envoltura"><p class="aviso-bloque aviso-cuenta">Tu cuenta no fue habilitada para los cursos. Si creés que es un error, escribí a
+         <a href="mailto:${esc(M.contacto)}">${esc(M.contacto)}</a>.</p></div>`
+      : `<div class="envoltura"><p class="aviso-bloque aviso-cuenta"><strong>Tu cuenta está pendiente de aprobación.</strong>
+         El responsable revisa cada registro antes de habilitarlo. Cuando la apruebe vas a poder pedir la inscripción a los cursos.</p></div>`;
+  }
   const ir = (ruta) => { location.hash = ruta; };
   const md = (texto) => DOMPurify.sanitize(marked.parse(texto || ''));
   const nombreCompleto = (p) => [p.grado, p.nombre, p.apellido].filter(Boolean).join(' ');
@@ -84,10 +96,22 @@
     nav.innerHTML = `
       <a href="#/mis-cursos">Mis cursos</a>
       <a href="#/certificados">Certificados</a>
-      ${estado.perfil?.es_admin ? '<a href="#/admin">Panel</a>' : ''}
+      ${estado.perfil?.es_admin ? '<a href="#/admin" class="nav-panel">Panel <span class="nav-contador" id="nav-pend" hidden></span></a>' : ''}
       <a href="#/perfil">Mi perfil</a>
       <button class="nav-salir" type="button" id="btn-salir">Salir</button>`;
     document.getElementById('btn-salir').onclick = async () => { await API.salir(); ir('#/'); };
+    if (estado.perfil?.es_admin) actualizarContador();
+  }
+
+  async function actualizarContador() {
+    try {
+      const p = await API.adminPendientes();
+      const n = p ? p.cuentas + p.inscripciones : 0;
+      const el = document.getElementById('nav-pend');
+      if (!el) return;
+      el.textContent = n; el.hidden = !n;
+      el.setAttribute('aria-label', `${n} solicitudes pendientes`);
+    } catch (_) { /* sin contador */ }
   }
 
   function requiereSesion() {
@@ -120,7 +144,7 @@
     const porCurso = Object.fromEntries(insc.map((i) => [i.curso_id, i]));
     const destacado = cursos[0];
 
-    pintar(`
+    pintar(`${avisoCuenta()}
       <section class="portada">
         <div class="portada-interior">
           <div class="portada-texto">
@@ -171,14 +195,16 @@
 
   function estadoChip(i) {
     if (!i) return '';
+    if (estadoInsc(i) === 'pendiente') return '<span class="chip chip-pendiente">Solicitud pendiente</span>';
+    if (estadoInsc(i) === 'rechazada') return '<span class="chip chip-vencido">Solicitud no aprobada</span>';
     if (vigente(i)) return `<span class="chip chip-ok">Inscripto, ${diasRestantes(i.vence_en)} días de acceso</span>`;
     return '<span class="chip chip-vencido">Acceso vencido</span>';
   }
 
   function botonCurso(c, i) {
     if (vigente(i)) return `<a class="boton boton-senal" href="#/aula/${esc(c.slug)}">Continuar el curso</a>`;
-    if (i) return `<a class="boton" href="#/curso/${esc(c.slug)}">Ver estado del acceso</a>`;
-    return `<a class="boton boton-senal" href="#/curso/${esc(c.slug)}?inscribir">Inscribirme gratis</a>`;
+    if (i) return `<a class="boton" href="#/curso/${esc(c.slug)}">Ver estado de mi solicitud</a>`;
+    return `<a class="boton boton-senal" href="#/curso/${esc(c.slug)}?inscribir">Solicitar inscripción</a>`;
   }
 
   // ---------- Detalle del curso ----------
@@ -193,15 +219,26 @@
     if (vigente(insc)) {
       accion = `<a class="boton boton-senal" href="#/aula/${esc(c.slug)}">Entrar al aula</a>
         <p class="nota">Tu acceso vence el <strong>${fecha(insc.vence_en)}</strong>.</p>`;
+    } else if (insc && estadoInsc(insc) === 'pendiente') {
+      accion = `<p class="chip chip-pendiente">Solicitud pendiente</p>
+        <p class="nota">Pediste la inscripción el ${fecha(insc.inscripto_en)}. El responsable la revisa y, cuando la apruebe,
+        vas a tener <strong>${c.duracion_dias} días</strong> de acceso desde ese momento. Volvé a entrar en unos días.</p>`;
+    } else if (insc && estadoInsc(insc) === 'rechazada') {
+      accion = `<p class="nota nota-alerta">Tu solicitud de inscripción no fue aprobada.</p>
+        <button class="boton" type="button" id="btn-inscribir">Volver a solicitarla</button>
+        <p class="nota">Si tenés dudas escribí a <a href="mailto:${esc(M.contacto)}">${esc(M.contacto)}</a>.</p>`;
+    } else if (cuentaPendiente()) {
+      accion = `<p class="nota">${estado.perfil.estado === 'rechazada' ? 'Tu cuenta no fue habilitada para los cursos.'
+        : 'Vas a poder pedir la inscripción cuando el responsable apruebe tu cuenta.'}</p>`;
     } else if (insc) {
       accion = `<p class="nota nota-alerta">Tu acceso ${insc.revocada ? 'fue suspendido' : `venció el ${fecha(insc.vence_en)}`}.
         Para solicitar una extensión escribí a <a href="mailto:${esc(M.contacto)}">${esc(M.contacto)}</a>.</p>`;
     } else {
-      accion = `<button class="boton boton-senal" type="button" id="btn-inscribir">Inscribirme gratis</button>
-        <p class="nota">Al inscribirte tenés <strong>${c.duracion_dias} días</strong> de acceso al material.</p>`;
+      accion = `<button class="boton boton-senal" type="button" id="btn-inscribir">Solicitar inscripción</button>
+        <p class="nota">El responsable aprueba cada inscripción. Desde que la aprueba tenés <strong>${c.duracion_dias} días</strong> de acceso al material.</p>`;
     }
 
-    pintar(`
+    pintar(`${avisoCuenta()}
       <div class="envoltura bloque detalle">
         <div class="detalle-principal">
           <p class="volver"><a href="#/">Cursos</a></p>
@@ -230,15 +267,17 @@
     if (btn) {
       const inscribir = async () => {
         if (!requiereSesion()) return;
-        btn.disabled = true; btn.textContent = 'Inscribiendo…';
+        const texto = btn.textContent;
+        btn.disabled = true; btn.textContent = 'Enviando…';
         try {
-          await API.inscribirse(c.id);
-          avisar('Listo, ya estás inscripto.');
-          ir('#/aula/' + c.slug);
-        } catch (e) { avisar(e.message, 'error'); btn.disabled = false; btn.textContent = 'Inscribirme gratis'; }
+          const r = await API.inscribirse(c.id);
+          if (estadoInsc(r) === 'aprobada') { avisar('Listo, ya estás inscripto.'); return ir('#/aula/' + c.slug); }
+          avisar('Solicitud enviada. Te habilitamos cuando el responsable la apruebe.');
+          vistaCurso(slug, false);
+        } catch (e) { avisar(e.message, 'error'); btn.disabled = false; btn.textContent = texto; }
       };
       btn.onclick = inscribir;
-      if (autoInscribir && estado.sesion) inscribir();
+      if (autoInscribir && estado.sesion && !cuentaPendiente()) inscribir();
     }
   }
 
@@ -704,13 +743,16 @@
     if (!requiereSesion()) return;
     cargando();
     const insc = await API.misInscripciones();
-    pintar(`<div class="envoltura bloque angosta">
+    const detalle = (i) => estadoInsc(i) === 'pendiente' ? 'Esperando la aprobación del responsable'
+      : estadoInsc(i) === 'rechazada' ? 'La solicitud no fue aprobada'
+      : vigente(i) ? `Acceso hasta el ${fecha(i.vence_en)}` : 'Acceso vencido';
+    pintar(`${avisoCuenta()}<div class="envoltura bloque angosta">
       <h1 class="titulo-grande">Mis cursos</h1>
       ${insc.length ? `<div class="lista-cursos">${insc.map((i) => `
         <article class="curso-fila">
           <div>
             <h3><a href="#/${vigente(i) ? 'aula' : 'curso'}/${esc(i.cursos.slug)}">${esc(i.cursos.titulo)}</a></h3>
-            <p class="curso-meta">Inscripción: ${fecha(i.inscripto_en)}. ${vigente(i) ? `Acceso hasta el ${fecha(i.vence_en)}` : 'Acceso vencido'}.</p>
+            <p class="curso-meta">Solicitud: ${fecha(i.inscripto_en)}. ${detalle(i)}.</p>
           </div>
           ${vigente(i) ? `<a class="boton boton-senal" href="#/aula/${esc(i.cursos.slug)}">Continuar</a>` : estadoChip(i)}
         </article>`).join('')}</div>`
@@ -768,11 +810,12 @@
     f.onsubmit = (e) => { e.preventDefault(); enviar(f, async (d) => {
       const datos = Object.fromEntries(['nombre', 'apellido', 'grado', 'legajo', 'unidad'].map((k) => [k, d.get(k).trim()]));
       const r = await API.registrar({ email: d.get('email').trim(), clave: d.get('clave'), datos });
-      if (r.session) { avisar('Cuenta creada.'); ir(sessionStorage.getItem('volverA') || '#/'); return; }
+      if (r.session) { avisar('Cuenta creada. Queda pendiente de aprobación.'); ir(sessionStorage.getItem('volverA') || '#/'); return; }
       pintar(`<div class="envoltura angosta bloque"><div class="panel">
         <h1 class="titulo-seccion">Revisá tu correo</h1>
         <p>Te enviamos un enlace a <strong>${esc(d.get('email'))}</strong> para confirmar tu cuenta.
         Abrilo desde este mismo navegador. Si no llega en unos minutos, revisá la carpeta de spam.</p>
+        <p>Después, el responsable de los cursos revisa y aprueba tu cuenta. Cuando esté aprobada vas a poder pedir la inscripción.</p>
       </div></div>`);
     }); };
   }
@@ -837,53 +880,83 @@
 
   // ---------- Panel de administración ----------
   const admin = {
-    filas: [], certs: [], filtro: { curso: '', estado: '', texto: '' },
-    filtroCert: { texto: '', estado: '' }, confirmar: null,
+    filas: [], certs: [], perfiles: [], cursos: [], filtro: { curso: '', estado: '', texto: '' },
+    filtroCert: { texto: '', estado: '' }, confirmar: null, diasInactivo: 14,
   };
+  const DIA = 864e5;
+  const haceDias = (d) => d ? Math.floor((Date.now() - new Date(d).getTime()) / DIA) : null;
+  const nombreLista = (p) => `${p.grado ? p.grado + ' ' : ''}${p.apellido || ''}${p.nombre ? ', ' + p.nombre : ''}`;
+  const enlaceFicha = (id, p) => `<a class="enlace-ficha" href="#/admin/alumno/${id}">${esc(nombreLista(p))}</a>`;
+  const maxFecha = (...xs) => xs.filter(Boolean).sort().pop() || null;
 
-  async function vistaAdmin(pestana) {
+  function estadoTexto(f) {
+    const e = estadoInsc(f);
+    if (e === 'pendiente') return 'Pendiente';
+    if (e === 'rechazada') return 'Rechazada';
+    return f.revocada ? 'Suspendida' : vigente(f) ? 'Vigente' : 'Vencida';
+  }
+  const chipEstado = (t) => `<span class="chip ${t === 'Vigente' ? 'chip-ok' : t === 'Pendiente' ? 'chip-pendiente' : 'chip-vencido'}">${t}</span>`;
+
+  async function vistaAdmin(seccion, id) {
     if (!requiereSesion()) return;
     if (!estado.perfil?.es_admin) return error(new Error('Esta sección es solo para el responsable de los cursos.'));
+    if (seccion === 'alumno') return vistaFicha(id);
     cargando();
-    const [insc, prog, mats, intentos, certs, cursos] = await Promise.all([
+    const [insc, prog, mats, intentos, certs, cursos, perfiles] = await Promise.all([
       API.adminInscripciones(), API.adminProgreso(), API.adminTotalMateriales(),
-      API.adminIntentos(), API.adminCertificados(), API.cursos(),
+      API.adminIntentos(), API.adminCertificados(), API.cursos(), API.adminPerfiles(),
     ]);
     const cursoPor = Object.fromEntries(cursos.map((c) => [c.id, c]));
     const totalPorCurso = {};
     mats.forEach((m) => { const k = m.modulos.curso_id; totalPorCurso[k] = (totalPorCurso[k] || 0) + 1; });
-    const vistosPor = {};
-    prog.forEach((p) => { const k = p.usuario_id + '|' + p.materiales.modulos.curso_id; vistosPor[k] = (vistosPor[k] || 0) + 1; });
+    const vistosPor = {}, ultimoVisto = {};
+    prog.forEach((p) => {
+      const k = p.usuario_id + '|' + p.materiales.modulos.curso_id;
+      vistosPor[k] = (vistosPor[k] || 0) + 1;
+      ultimoVisto[k] = maxFecha(ultimoVisto[k], p.completado_en);
+    });
     const intPor = {};
     intentos.forEach((t) => { (intPor[t.usuario_id + '|' + t.curso_id] ||= []).push(t); });
     const certPor = {};
     certs.filter((k) => k.estado !== 'anulado').forEach((k) => { certPor[k.usuario_id + '|' + k.curso_id] = k; });
+    const perfilPor = Object.fromEntries(perfiles.map((p) => [p.id, p]));
     admin.filas = insc.map((i) => {
       const k = i.usuario_id + '|' + i.curso_id;
-      const its = (intPor[k] || []).filter((t) => t.estado !== 'en_curso');
+      const todos = intPor[k] || [];
+      const its = todos.filter((t) => t.estado !== 'en_curso');
       const notas = its.map((t) => Number(t.nota)).filter((n) => !isNaN(n));
-      return {
+      const f = {
         ...i,
+        perfiles: { ...i.perfiles, ...(perfilPor[i.usuario_id] || {}) },
         avance: Math.round(((vistosPor[k] || 0) / (totalPorCurso[i.curso_id] || 1)) * 100),
-        estadoTxt: i.revocada ? 'Suspendida' : vigente(i) ? 'Vigente' : 'Vencida',
+        actividad: maxFecha(ultimoVisto[k], ...todos.map((t) => t.iniciado_en), i.aprobada_en),
         ex: {
           usados: its.length, max: (cursoPor[i.curso_id]?.examen_intentos || 0) + (i.intentos_extra || 0),
-          mejor: notas.length ? Math.max(...notas) : null, enCurso: (intPor[k] || []).some((t) => t.estado === 'en_curso'),
+          mejor: notas.length ? Math.max(...notas) : null, enCurso: todos.some((t) => t.estado === 'en_curso'),
           cert: certPor[k] || null,
         },
       };
+      f.estadoTxt = estadoTexto(f);
+      return f;
     });
-    admin.certs = certs;
+    admin.certs = certs; admin.perfiles = perfiles; admin.cursos = cursos;
     admin.confirmar = null;
-    if (pestana === 'certificados') pintarCertificadosAdmin(); else pintarAdmin();
+    ({ inscripciones: pintarAdmin, seguimiento: pintarSeguimiento, certificados: pintarCertificadosAdmin }[seccion] || pintarSolicitudes)();
   }
 
-  const pestanasAdmin = (activa) => `
-    <nav class="pestanas" aria-label="Secciones del panel">
-      <a href="#/admin" class="${activa === 'insc' ? 'activa' : ''}" ${activa === 'insc' ? 'aria-current="page"' : ''}>Inscripciones</a>
-      <a href="#/admin/certificados" class="${activa === 'cert' ? 'activa' : ''}" ${activa === 'cert' ? 'aria-current="page"' : ''}>Certificados
-        ${admin.certs.filter((k) => k.estado === 'pendiente').length ? `<span class="pestana-contador">${admin.certs.filter((k) => k.estado === 'pendiente').length}</span>` : ''}</a>
+  function pestanasAdmin(activa) {
+    const pendCuentas = admin.perfiles.filter((p) => p.estado === 'pendiente').length;
+    const pendInsc = admin.filas.filter((f) => estadoInsc(f) === 'pendiente').length;
+    const pendCert = admin.certs.filter((k) => k.estado === 'pendiente').length;
+    const tab = (clave, href, texto, n) => `<a href="${href}" class="${activa === clave ? 'activa' : ''}" ${activa === clave ? 'aria-current="page"' : ''}>${texto}
+      ${n ? `<span class="pestana-contador">${n}</span>` : ''}</a>`;
+    return `<nav class="pestanas" aria-label="Secciones del panel">
+      ${tab('sol', '#/admin', 'Solicitudes', pendCuentas + pendInsc)}
+      ${tab('insc', '#/admin/inscripciones', 'Inscripciones', 0)}
+      ${tab('seg', '#/admin/seguimiento', 'Seguimiento', 0)}
+      ${tab('cert', '#/admin/certificados', 'Certificados', pendCert)}
     </nav>`;
+  }
 
   function textoExamen(ex) {
     if (ex.cert) return ex.cert.estado === 'pendiente' ? `Aprobado · ${formatoNota(ex.mejor)} % · certificado pendiente` : `Aprobado · ${formatoNota(ex.mejor)} %`;
@@ -892,6 +965,115 @@
     return `${ex.usados} de ${ex.max} intentos · mejor ${formatoNota(ex.mejor)} %`;
   }
 
+  // ---------- Solicitudes ----------
+  function pintarSolicitudes() {
+    const cuentas = admin.perfiles.filter((p) => p.estado === 'pendiente' && !p.es_admin);
+    const rechazadas = admin.perfiles.filter((p) => p.estado === 'rechazada');
+    const pedidos = admin.filas.filter((f) => estadoInsc(f) === 'pendiente')
+      .sort((a, b) => new Date(a.inscripto_en) - new Date(b.inscripto_en));
+    pintar(`<div class="envoltura bloque">
+      <h1 class="titulo-grande">Panel del responsable</h1>
+      ${pestanasAdmin('sol')}
+
+      <section class="seccion-panel">
+        <div class="seccion-cabecera">
+          <h2 class="titulo-seccion">Cuentas nuevas</h2>
+          ${cuentas.length > 1 ? `<button class="boton boton-claro" type="button" id="btn-todas-cuentas">Aprobar las ${cuentas.length} cuentas</button>` : ''}
+        </div>
+        <p class="nota">Personas que se registraron y esperan tu aprobación. Hasta que no las apruebes no pueden pedir inscripción a ningún curso.</p>
+        ${cuentas.length ? `<div class="tabla-envoltura"><table class="tabla">
+          <thead><tr><th>Persona</th><th>Unidad</th><th>Legajo</th><th>Se registró</th><th><span class="sr">Acciones</span></th></tr></thead>
+          <tbody>${cuentas.map((p) => `<tr>
+            <td>${enlaceFicha(p.id, p)}<br><small>${esc(p.email)}</small></td>
+            <td>${esc(p.unidad) || '—'}</td><td>${esc(p.legajo) || '—'}</td>
+            <td class="nw">${fecha(p.creado_en)}</td>
+            <td><div class="acciones-fila">
+              <button class="boton-chico boton-chico-ok" data-cuenta-si="${p.id}">Aprobar</button>
+              <button class="boton-chico" data-cuenta-no="${p.id}">Rechazar</button>
+            </div></td></tr>`).join('')}</tbody></table></div>`
+        : '<p class="vacio-bloque">No hay cuentas esperando aprobación.</p>'}
+      </section>
+
+      <section class="seccion-panel">
+        <div class="seccion-cabecera">
+          <h2 class="titulo-seccion">Inscripciones pendientes</h2>
+          ${pedidos.length > 1 ? `<button class="boton boton-claro" type="button" id="btn-todas-insc">Aprobar las ${pedidos.length} inscripciones</button>` : ''}
+        </div>
+        <p class="nota">Al aprobar una inscripción empiezan a correr los días de acceso del curso. Si la cuenta de esa persona estaba pendiente, también queda aprobada.</p>
+        ${pedidos.length ? `<div class="tabla-envoltura"><table class="tabla">
+          <thead><tr><th>Alumno</th><th>Unidad</th><th>Curso</th><th>Pedida</th><th><span class="sr">Acciones</span></th></tr></thead>
+          <tbody>${pedidos.map((f) => `<tr>
+            <td>${enlaceFicha(f.usuario_id, f.perfiles)}<br><small>${esc(f.perfiles.email)}${f.perfiles.estado === 'pendiente' ? ' · <strong>cuenta pendiente</strong>' : ''}</small></td>
+            <td>${esc(f.perfiles.unidad) || '—'}</td>
+            <td>${esc(f.cursos.titulo)}</td>
+            <td class="nw">${fecha(f.inscripto_en)}</td>
+            <td><div class="acciones-fila">
+              <button class="boton-chico boton-chico-ok" data-insc-si="${f.id}">Aprobar</button>
+              <button class="boton-chico" data-insc-no="${f.id}">Rechazar</button>
+            </div></td></tr>`).join('')}</tbody></table></div>`
+        : '<p class="vacio-bloque">No hay inscripciones esperando aprobación.</p>'}
+      </section>
+
+      ${rechazadas.length ? `<details class="plegable">
+        <summary>Cuentas rechazadas (${rechazadas.length})</summary>
+        <div class="tabla-envoltura"><table class="tabla">
+          <thead><tr><th>Persona</th><th>Unidad</th><th>Se registró</th><th><span class="sr">Acciones</span></th></tr></thead>
+          <tbody>${rechazadas.map((p) => `<tr>
+            <td>${enlaceFicha(p.id, p)}<br><small>${esc(p.email)}</small></td>
+            <td>${esc(p.unidad) || '—'}</td><td class="nw">${fecha(p.creado_en)}</td>
+            <td><button class="boton-chico" data-cuenta-si="${p.id}">Aprobar</button></td></tr>`).join('')}</tbody>
+        </table></div></details>` : ''}
+    </div>`);
+
+    $main.querySelectorAll('[data-cuenta-si]').forEach((b) => b.onclick = () => resolverCuentas([b.dataset.cuentaSi], true, b));
+    $main.querySelectorAll('[data-cuenta-no]').forEach((b) => b.onclick = () => resolverCuentas([b.dataset.cuentaNo], false, b));
+    $main.querySelectorAll('[data-insc-si]').forEach((b) => b.onclick = () => resolverInscripciones([b.dataset.inscSi], true, b));
+    $main.querySelectorAll('[data-insc-no]').forEach((b) => b.onclick = () => resolverInscripciones([b.dataset.inscNo], false, b));
+    const tc = document.getElementById('btn-todas-cuentas');
+    if (tc) tc.onclick = () => resolverCuentas(cuentas.map((p) => p.id), true, tc);
+    const ti = document.getElementById('btn-todas-insc');
+    if (ti) ti.onclick = () => resolverInscripciones(pedidos.map((f) => f.id), true, ti);
+  }
+
+  async function resolverCuentas(ids, aprobar, boton, repintar = pintarSolicitudes) {
+    if (boton) { boton.disabled = true; }
+    try {
+      for (const id of ids) {
+        const r = await API.adminResolverCuenta(id, aprobar);
+        const p = admin.perfiles.find((x) => x.id === id);
+        if (p) Object.assign(p, r);
+        admin.filas.filter((f) => f.usuario_id === id).forEach((f) => {
+          f.perfiles.estado = r.estado;
+          if (!aprobar && estadoInsc(f) === 'pendiente') { f.estado = 'rechazada'; f.estadoTxt = estadoTexto(f); }
+        });
+      }
+      avisar(ids.length > 1 ? `${ids.length} cuentas aprobadas.` : aprobar ? 'Cuenta aprobada.' : 'Cuenta rechazada.');
+      repintar(); actualizarContador();
+    } catch (e) { avisar(e.message, 'error'); if (boton) boton.disabled = false; }
+  }
+
+  async function resolverInscripciones(ids, aprobar, boton, repintar = pintarSolicitudes) {
+    if (boton) { boton.disabled = true; }
+    try {
+      for (const id of ids) {
+        const r = await API.adminResolverInscripcion(id, aprobar);
+        const f = admin.filas.find((x) => x.id === id);
+        if (f) {
+          Object.assign(f, r);
+          f.estadoTxt = estadoTexto(f);
+          if (aprobar) {
+            f.perfiles.estado = 'aprobada';
+            const p = admin.perfiles.find((x) => x.id === f.usuario_id);
+            if (p) p.estado = 'aprobada';
+          }
+        }
+      }
+      avisar(ids.length > 1 ? `${ids.length} inscripciones aprobadas.` : aprobar ? 'Inscripción aprobada.' : 'Inscripción rechazada.');
+      repintar(); actualizarContador();
+    } catch (e) { avisar(e.message, 'error'); if (boton) boton.disabled = false; }
+  }
+
+  // ---------- Inscripciones ----------
   function filtrarAdmin() {
     const { curso, estado: est, texto } = admin.filtro;
     const t = texto.toLowerCase();
@@ -912,7 +1094,7 @@
       <dl class="resumen-admin">
         <div><dt>Inscripciones</dt><dd>${admin.filas.length}</dd></div>
         <div><dt>Vigentes</dt><dd>${cuenta('Vigente')}</dd></div>
-        <div><dt>Completaron el material</dt><dd>${admin.filas.filter((f) => f.avance === 100).length}</dd></div>
+        <div><dt>Pendientes de aprobar</dt><dd>${cuenta('Pendiente')}</dd></div>
         <div><dt>Aprobaron el examen</dt><dd>${admin.filas.filter((f) => f.ex.cert).length}</dd></div>
       </dl>
       <div class="filtros">
@@ -920,7 +1102,7 @@
         <label class="campo"><span>Curso</span><select id="f-curso"><option value="">Todos</option>
           ${cursos.map(([id, c]) => `<option value="${id}" ${admin.filtro.curso === id ? 'selected' : ''}>${esc(c.titulo)}</option>`).join('')}</select></label>
         <label class="campo"><span>Estado</span><select id="f-estado"><option value="">Todos</option>
-          ${['Vigente', 'Vencida', 'Suspendida'].map((e) => `<option ${admin.filtro.estado === e ? 'selected' : ''}>${e}</option>`).join('')}</select></label>
+          ${['Pendiente', 'Vigente', 'Vencida', 'Suspendida', 'Rechazada'].map((e) => `<option ${admin.filtro.estado === e ? 'selected' : ''}>${e}</option>`).join('')}</select></label>
         <button class="boton boton-claro" type="button" id="btn-csv">Descargar Excel (CSV)</button>
       </div>
       <div class="tabla-envoltura">
@@ -928,17 +1110,20 @@
           <thead><tr><th>Alumno</th><th>Unidad</th><th>Curso</th><th>Vence</th><th>Avance</th><th>Examen</th><th>Acceso</th><th><span class="sr">Acciones</span></th></tr></thead>
           <tbody>
             ${filas.map((f) => `<tr>
-              <td><strong>${esc(f.perfiles.grado)} ${esc(f.perfiles.apellido)}, ${esc(f.perfiles.nombre)}</strong><br><small>${esc(f.perfiles.email)}${f.perfiles.legajo ? ` · Leg. ${esc(f.perfiles.legajo)}` : ''}</small></td>
+              <td>${enlaceFicha(f.usuario_id, f.perfiles)}<br><small>${esc(f.perfiles.email)}${f.perfiles.legajo ? ` · Leg. ${esc(f.perfiles.legajo)}` : ''}</small></td>
               <td>${esc(f.perfiles.unidad)}</td>
               <td>${esc(f.cursos.titulo)}</td>
-              <td>${fecha(f.vence_en)}</td>
-              <td><span class="mini-barra"><span style="width:${f.avance}%"></span></span> ${f.avance}%</td>
+              <td class="nw">${estadoInsc(f) === 'aprobada' ? fecha(f.vence_en) : '—'}</td>
+              <td class="nw"><span class="mini-barra"><span style="width:${f.avance}%"></span></span> ${f.avance}%</td>
               <td><small class="${f.ex.cert ? 'texto-ok' : ''}">${esc(textoExamen(f.ex))}</small></td>
-              <td><span class="chip ${f.estadoTxt === 'Vigente' ? 'chip-ok' : 'chip-vencido'}">${f.estadoTxt}</span></td>
+              <td>${chipEstado(f.estadoTxt)}</td>
               <td><div class="acciones-fila">
-                <button class="boton-chico" data-extender="${f.id}">+30 días</button>
-                <button class="boton-chico" data-revocar="${f.id}">${f.revocada ? 'Reactivar' : 'Suspender'}</button>
-                ${!f.ex.cert && f.ex.usados >= f.ex.max && f.ex.max > 0 ? `<button class="boton-chico" data-intento="${f.id}">+1 intento</button>` : ''}
+                ${estadoInsc(f) === 'pendiente' ? `<button class="boton-chico boton-chico-ok" data-insc-si="${f.id}">Aprobar</button>
+                  <button class="boton-chico" data-insc-no="${f.id}">Rechazar</button>`
+                : estadoInsc(f) === 'rechazada' ? `<button class="boton-chico" data-insc-si="${f.id}">Aprobar</button>`
+                : `<button class="boton-chico" data-extender="${f.id}">+30 días</button>
+                  <button class="boton-chico" data-revocar="${f.id}">${f.revocada ? 'Reactivar' : 'Suspender'}</button>
+                  ${!f.ex.cert && f.ex.usados >= f.ex.max && f.ex.max > 0 ? `<button class="boton-chico" data-intento="${f.id}">+1 intento</button>` : ''}`}
               </div></td></tr>`).join('') || '<tr><td colspan="8" class="vacio">No hay inscripciones con esos filtros.</td></tr>'}
           </tbody>
         </table>
@@ -950,10 +1135,12 @@
     document.getElementById('f-curso').onchange = refiltrar('curso');
     document.getElementById('f-estado').onchange = refiltrar('estado');
     document.getElementById('btn-csv').onclick = () => exportarCSV(filas);
+    $main.querySelectorAll('[data-insc-si]').forEach((b) => b.onclick = () => resolverInscripciones([b.dataset.inscSi], true, b, pintarAdmin));
+    $main.querySelectorAll('[data-insc-no]').forEach((b) => b.onclick = () => resolverInscripciones([b.dataset.inscNo], false, b, pintarAdmin));
     $main.querySelectorAll('[data-extender]').forEach((b) => b.onclick = () => {
       const f = admin.filas.find((x) => x.id === b.dataset.extender);
       const base = Math.max(Date.now(), new Date(f.vence_en).getTime());
-      actualizarFila(f, { vence_en: new Date(base + 30 * 864e5).toISOString() }, 'Acceso extendido 30 días.');
+      actualizarFila(f, { vence_en: new Date(base + 30 * DIA).toISOString() }, 'Acceso extendido 30 días.');
     });
     $main.querySelectorAll('[data-revocar]').forEach((b) => b.onclick = () => {
       const f = admin.filas.find((x) => x.id === b.dataset.revocar);
@@ -965,23 +1152,23 @@
     });
   }
 
-  async function actualizarFila(f, cambios, mensaje) {
+  async function actualizarFila(f, cambios, mensaje, repintar = pintarAdmin) {
     try {
       const r = await API.adminActualizarInscripcion(f.id, cambios);
       Object.assign(f, r);
-      f.estadoTxt = f.revocada ? 'Suspendida' : vigente(f) ? 'Vigente' : 'Vencida';
+      f.estadoTxt = estadoTexto(f);
       if ('intentos_extra' in cambios) f.ex.max += 1;
       avisar(mensaje);
-      pintarAdmin();
+      repintar();
     } catch (e) { avisar(e.message, 'error'); }
   }
 
   function exportarCSV(filas) {
-    const cab = ['Grado', 'Apellido', 'Nombre', 'Legajo', 'Unidad', 'Email', 'Curso', 'Inscripción', 'Vence', 'Avance %', 'Examen', 'Certificado', 'Estado'];
+    const cab = ['Grado', 'Apellido', 'Nombre', 'Legajo', 'Unidad', 'Email', 'Curso', 'Solicitud', 'Vence', 'Avance %', 'Última actividad', 'Examen', 'Certificado', 'Estado'];
     const celda = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
     const lineas = filas.map((f) => [f.perfiles.grado, f.perfiles.apellido, f.perfiles.nombre, f.perfiles.legajo, f.perfiles.unidad,
-      f.perfiles.email, f.cursos.titulo, fecha(f.inscripto_en), fecha(f.vence_en), f.avance, textoExamen(f.ex),
-      f.ex.cert ? f.ex.cert.codigo : '', f.estadoTxt].map(celda).join(';'));
+      f.perfiles.email, f.cursos.titulo, fecha(f.inscripto_en), estadoInsc(f) === 'aprobada' ? fecha(f.vence_en) : '', f.avance,
+      f.actividad ? fecha(f.actividad) : '', textoExamen(f.ex), f.ex.cert ? f.ex.cert.codigo : '', f.estadoTxt].map(celda).join(';'));
     const blob = new Blob(['﻿' + [cab.map(celda).join(';'), ...lineas].join('\r\n')], { type: 'text/csv;charset=utf-8' });
     const a = Object.assign(document.createElement('a'), {
       href: URL.createObjectURL(blob),
@@ -989,6 +1176,204 @@
     });
     a.click();
     URL.revokeObjectURL(a.href);
+  }
+
+  // ---------- Seguimiento ----------
+  const barra = (pct) => `<span class="barra-h" role="img" aria-label="${pct}%"><span style="width:${Math.max(0, Math.min(100, pct))}%"></span></span>`;
+  const promedio = (xs) => xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null;
+
+  function alertas() {
+    const dias = admin.diasInactivo;
+    return admin.filas.filter((f) => vigente(f) && !f.ex.cert).map((f) => {
+      const sin = haceDias(f.actividad || f.aprobada_en || f.inscripto_en);
+      const vence = Math.ceil((new Date(f.vence_en) - Date.now()) / DIA);
+      const motivos = [];
+      if (sin >= dias) motivos.push(`Sin actividad hace ${sin} días`);
+      if (vence <= 7) motivos.push(`Vence en ${vence} ${vence === 1 ? 'día' : 'días'}`);
+      return { f, sin, vence, motivos };
+    }).filter((a) => a.motivos.length).sort((a, b) => a.vence - b.vence);
+  }
+
+  function pintarSeguimiento() {
+    const aprobadas = admin.filas.filter((f) => estadoInsc(f) === 'aprobada');
+    const porCurso = admin.cursos.map((c) => {
+      const fs = aprobadas.filter((f) => f.curso_id === c.id);
+      const rindieron = fs.filter((f) => f.ex.mejor != null);
+      return {
+        c, n: fs.length,
+        pend: admin.filas.filter((f) => f.curso_id === c.id && estadoInsc(f) === 'pendiente').length,
+        avance: Math.round(promedio(fs.map((f) => f.avance)) || 0),
+        completos: fs.filter((f) => f.avance === 100).length,
+        aprob: fs.filter((f) => f.ex.cert).length,
+        nota: promedio(rindieron.map((f) => f.ex.mejor)),
+      };
+    });
+    const unidades = {};
+    admin.perfiles.filter((p) => !p.es_admin && p.estado === 'aprobada').forEach((p) => {
+      const u = (p.unidad || 'Sin unidad').trim();
+      unidades[u] ||= { personas: 0, insc: 0, aprob: 0, avances: [] };
+      unidades[u].personas++;
+    });
+    aprobadas.forEach((f) => {
+      const u = (f.perfiles.unidad || 'Sin unidad').trim();
+      unidades[u] ||= { personas: 0, insc: 0, aprob: 0, avances: [] };
+      unidades[u].insc++; unidades[u].avances.push(f.avance); if (f.ex.cert) unidades[u].aprob++;
+    });
+    const filasU = Object.entries(unidades).sort((a, b) => b[1].insc - a[1].insc);
+    const al = alertas();
+    const emails = [...new Set(al.map((a) => a.f.perfiles.email).filter(Boolean))];
+    const mailto = `mailto:${encodeURIComponent(M.contacto)}?bcc=${encodeURIComponent(emails.join(','))}&subject=${encodeURIComponent('Tu curso en ' + M.nombre)}`;
+
+    pintar(`<div class="envoltura bloque">
+      <h1 class="titulo-grande">Panel del responsable</h1>
+      ${pestanasAdmin('seg')}
+
+      <section class="seccion-panel">
+        <div class="seccion-cabecera">
+          <h2 class="titulo-seccion">Alumnos que necesitan un empujón</h2>
+          <label class="campo campo-linea"><span>Sin actividad desde hace</span>
+            <select id="f-dias">${[7, 14, 30].map((d) => `<option value="${d}" ${admin.diasInactivo === d ? 'selected' : ''}>${d} días o más</option>`).join('')}</select></label>
+        </div>
+        <p class="nota">Inscripciones vigentes, sin examen aprobado, que no registran actividad en ese plazo o vencen en los próximos 7 días.</p>
+        ${al.length ? `<div class="tabla-envoltura"><table class="tabla">
+          <thead><tr><th>Alumno</th><th>Unidad</th><th>Curso</th><th>Avance</th><th>Última actividad</th><th>Vence</th><th>Motivo</th></tr></thead>
+          <tbody>${al.map(({ f, motivos }) => `<tr>
+            <td>${enlaceFicha(f.usuario_id, f.perfiles)}<br><small>${esc(f.perfiles.email)}</small></td>
+            <td>${esc(f.perfiles.unidad) || '—'}</td><td>${esc(f.cursos.titulo)}</td>
+            <td class="nw"><span class="mini-barra"><span style="width:${f.avance}%"></span></span> ${f.avance}%</td>
+            <td class="nw">${f.actividad ? fecha(f.actividad) : 'Nunca entró al material'}</td>
+            <td class="nw">${fecha(f.vence_en)}</td>
+            <td>${motivos.map((m) => `<span class="chip ${/Vence/.test(m) ? 'chip-vencido' : 'chip-pendiente'}">${esc(m)}</span>`).join(' ')}</td>
+          </tr>`).join('')}</tbody></table></div>
+          <div class="acciones"><a class="boton boton-claro" href="${mailto}">Escribirles por email (${emails.length})</a></div>`
+        : '<p class="vacio-bloque">Nadie para avisar: todos los alumnos vigentes tuvieron actividad reciente.</p>'}
+      </section>
+
+      <section class="seccion-panel">
+        <h2 class="titulo-seccion">Por curso</h2>
+        <div class="tabla-envoltura"><table class="tabla">
+          <thead><tr><th>Curso</th><th>Inscriptos</th><th>Pendientes</th><th>Avance promedio</th><th>Completaron el material</th><th>Aprobaron el examen</th><th>Nota promedio</th></tr></thead>
+          <tbody>${porCurso.map((x) => `<tr>
+            <td><strong>${esc(x.c.titulo)}</strong></td>
+            <td>${x.n}</td><td>${x.pend || '—'}</td>
+            <td class="nw">${barra(x.avance)} ${x.avance}%</td>
+            <td>${x.completos}</td>
+            <td class="nw">${x.aprob}${x.n ? ` <small>(${Math.round((100 * x.aprob) / x.n)} %)</small>` : ''}</td>
+            <td>${x.nota != null ? formatoNota(Math.round(x.nota * 10) / 10) + ' %' : '—'}</td>
+          </tr>`).join('')}</tbody></table></div>
+        <p class="nota">La nota promedio toma la mejor nota de cada alumno que rindió.</p>
+      </section>
+
+      <section class="seccion-panel">
+        <h2 class="titulo-seccion">Por unidad</h2>
+        ${filasU.length ? `<div class="tabla-envoltura"><table class="tabla">
+          <thead><tr><th>Unidad</th><th>Personas</th><th>Inscripciones</th><th>Avance promedio</th><th>Cursos aprobados</th></tr></thead>
+          <tbody>${filasU.map(([u, d]) => { const av = Math.round(promedio(d.avances) || 0); return `<tr>
+            <td><strong>${esc(u)}</strong></td><td>${d.personas}</td><td>${d.insc}</td>
+            <td class="nw">${barra(av)} ${av}%</td>
+            <td class="nw">${d.aprob}${d.insc ? ` <small>(${Math.round((100 * d.aprob) / d.insc)} %)</small>` : ''}</td>
+          </tr>`; }).join('')}</tbody></table></div>`
+        : '<p class="vacio-bloque">Todavía no hay alumnos aprobados.</p>'}
+        <p class="nota">La unidad es la que cada alumno escribió al registrarse. Si ves la misma unidad escrita de dos formas, podés corregirla desde la ficha del alumno en Supabase (tabla perfiles).</p>
+      </section>
+    </div>`);
+    document.getElementById('f-dias').onchange = (e) => { admin.diasInactivo = Number(e.target.value); pintarSeguimiento(); };
+  }
+
+  // ---------- Ficha del alumno ----------
+  async function vistaFicha(id) {
+    cargando();
+    const [d, cursos] = await Promise.all([API.adminAlumno(id), API.cursos()]);
+    const cursoPor = Object.fromEntries(cursos.map((c) => [c.id, c]));
+    const mats = Object.fromEntries(await Promise.all(d.insc.map(async (i) => [i.curso_id, await API.materiales(i.curso_id)])));
+    const visto = Object.fromEntries(d.prog.map((p) => [p.material_id, p.completado_en]));
+    const p = d.perfil;
+    const estadoCuenta = p.es_admin ? 'Responsable' : { pendiente: 'Pendiente', aprobada: 'Aprobada', rechazada: 'Rechazada' }[p.estado || 'aprobada'];
+    const hd = haceDias(p.ultimo_acceso);
+    const ultimo = p.ultimo_acceso ? `${fecha(p.ultimo_acceso)} (${hd === 0 ? 'hoy' : hd === 1 ? 'ayer' : `hace ${hd} días`})` : 'Sin registro';
+
+    const tarjetaCurso = (i) => {
+      const c = cursoPor[i.curso_id] || i.cursos;
+      const ms = (mats[i.curso_id] || []).sort((a, b) => a.modulos.orden - b.modulos.orden || a.orden - b.orden);
+      const vistos = ms.filter((m) => visto[m.id]).length;
+      const pct = ms.length ? Math.round((100 * vistos) / ms.length) : 0;
+      const its = d.ints.filter((t) => t.curso_id === i.curso_id);
+      const cert = d.certs.find((k) => k.curso_id === i.curso_id && k.estado !== 'anulado');
+      const f = { ...i }; const est = estadoTexto(f);
+      const modulos = (c.modulos || []).map((mo) => {
+        const delMod = ms.filter((m) => m.modulo_id === mo.id);
+        return `<li><strong>Módulo ${mo.orden}: ${esc(mo.titulo)}</strong>
+          <ul class="ficha-materiales">${delMod.map((m) => `<li class="${visto[m.id] ? 'visto' : ''}">
+            <span class="tilde ${visto[m.id] ? 'tilde-si' : ''}" aria-label="${visto[m.id] ? 'Visto' : 'Pendiente'}"></span>
+            ${esc(m.titulo)}${visto[m.id] ? ` <small>${fecha(visto[m.id])}</small>` : ''}</li>`).join('')}</ul></li>`;
+      }).join('');
+      return `<article class="panel ficha-curso">
+        <div class="ficha-curso-cab">
+          <h3>${esc(c.titulo)}</h3>${chipEstado(est)}
+        </div>
+        <p class="curso-meta">Solicitud: ${fecha(i.inscripto_en)}${i.aprobada_en ? ` · Aprobada: ${fecha(i.aprobada_en)}` : ''}${estadoInsc(i) === 'aprobada' ? ` · Vence: ${fecha(i.vence_en)}` : ''}</p>
+        <div class="acciones-fila ficha-acciones">
+          ${estadoInsc(i) === 'pendiente' ? `<button class="boton-chico boton-chico-ok" data-insc-si="${i.id}">Aprobar inscripción</button><button class="boton-chico" data-insc-no="${i.id}">Rechazar</button>`
+          : estadoInsc(i) === 'rechazada' ? `<button class="boton-chico" data-insc-si="${i.id}">Aprobar inscripción</button>`
+          : `<button class="boton-chico" data-extender="${i.id}">+30 días</button><button class="boton-chico" data-revocar="${i.id}">${i.revocada ? 'Reactivar' : 'Suspender'}</button>
+             ${!cert && its.filter((t) => t.estado !== 'en_curso').length >= (c.examen_intentos || 0) + (i.intentos_extra || 0) && c.examen_intentos ? `<button class="boton-chico" data-intento="${i.id}">+1 intento</button>` : ''}`}
+        </div>
+        <p class="ficha-avance">${barra(pct)} <strong>${pct}%</strong> del material (${vistos} de ${ms.length})</p>
+        <details class="plegable"><summary>Material visto, módulo por módulo</summary><ol class="ficha-modulos">${modulos}</ol></details>
+        <h4>Examen final</h4>
+        ${its.length ? `<table class="tabla tabla-compacta"><thead><tr><th>Fecha</th><th>Resultado</th><th>Nota</th></tr></thead><tbody>
+          ${its.map((t) => `<tr><td class="nw">${fecha(t.iniciado_en)}</td>
+            <td>${t.estado === 'en_curso' ? 'Rindiendo' : t.estado === 'vencido' ? 'Fuera de tiempo' : t.aprobado ? '<span class="texto-ok">Aprobado</span>' : 'Desaprobado'}</td>
+            <td>${t.nota != null ? formatoNota(t.nota) + ' %' : '—'}${t.total ? ` <small>(${t.correctas} de ${t.total})</small>` : ''}</td></tr>`).join('')}
+        </tbody></table>` : '<p class="nota">Todavía no rindió.</p>'}
+        ${cert ? `<p class="ficha-cert">Certificado <strong>${esc(cert.codigo)}</strong> · ${cert.estado === 'pendiente' ? 'pendiente de revisión del proyecto' : 'emitido el ' + fecha(cert.emitido_en)}</p>` : ''}
+      </article>`;
+    };
+
+    pintar(`<div class="envoltura bloque">
+      <p class="volver"><a href="#/admin/inscripciones">Panel del responsable</a></p>
+      <div class="ficha-cab">
+        <div>
+          <h1 class="titulo-grande">${esc(nombreLista(p))}</h1>
+          <p class="bajada">${esc(p.email)}</p>
+        </div>
+        <span class="chip ${p.estado === 'aprobada' || p.es_admin ? 'chip-ok' : p.estado === 'pendiente' ? 'chip-pendiente' : 'chip-vencido'}">Cuenta ${estadoCuenta.toLowerCase()}</span>
+      </div>
+      ${p.estado === 'pendiente' ? `<div class="aviso-bloque">Esta cuenta espera tu aprobación.
+        <div class="acciones"><button class="boton boton-senal" type="button" id="btn-ap-cuenta">Aprobar cuenta</button>
+        <button class="boton boton-claro" type="button" id="btn-re-cuenta">Rechazar</button></div></div>` : ''}
+      ${p.estado === 'rechazada' ? `<div class="acciones"><button class="boton" type="button" id="btn-ap-cuenta">Aprobar cuenta</button></div>` : ''}
+      <dl class="ficha-datos">
+        <div><dt>Grado</dt><dd>${esc(p.grado) || '—'}</dd></div>
+        <div><dt>Unidad</dt><dd>${esc(p.unidad) || '—'}</dd></div>
+        <div><dt>Legajo</dt><dd>${esc(p.legajo) || '—'}</dd></div>
+        <div><dt>Se registró</dt><dd>${fecha(p.creado_en)}</dd></div>
+        <div><dt>Último acceso</dt><dd>${ultimo}</dd></div>
+        <div><dt>Certificados</dt><dd>${d.certs.filter((k) => k.estado === 'emitido').length}</dd></div>
+      </dl>
+      <h2 class="titulo-seccion">Cursos</h2>
+      ${d.insc.length ? `<div class="ficha-cursos">${d.insc.map(tarjetaCurso).join('')}</div>` : '<p class="vacio-bloque">No pidió inscripción a ningún curso.</p>'}
+    </div>`);
+
+    const recargar = () => vistaFicha(id);
+    const ac = document.getElementById('btn-ap-cuenta');
+    if (ac) ac.onclick = async () => { ac.disabled = true; try { await API.adminResolverCuenta(id, true); avisar('Cuenta aprobada.'); actualizarContador(); recargar(); } catch (e) { avisar(e.message, 'error'); ac.disabled = false; } };
+    const rc = document.getElementById('btn-re-cuenta');
+    if (rc) rc.onclick = async () => { rc.disabled = true; try { await API.adminResolverCuenta(id, false); avisar('Cuenta rechazada.'); actualizarContador(); recargar(); } catch (e) { avisar(e.message, 'error'); rc.disabled = false; } };
+    const accion = (sel, fn) => $main.querySelectorAll(sel).forEach((b) => b.onclick = async () => {
+      b.disabled = true;
+      try { await fn(b); actualizarContador(); recargar(); } catch (e) { avisar(e.message, 'error'); b.disabled = false; }
+    });
+    const inscDe = (b, k) => d.insc.find((x) => x.id === b.dataset[k]);
+    accion('[data-insc-si]', async (b) => { await API.adminResolverInscripcion(b.dataset.inscSi, true); avisar('Inscripción aprobada.'); });
+    accion('[data-insc-no]', async (b) => { await API.adminResolverInscripcion(b.dataset.inscNo, false); avisar('Inscripción rechazada.'); });
+    accion('[data-extender]', async (b) => {
+      const i = inscDe(b, 'extender');
+      await API.adminActualizarInscripcion(i.id, { vence_en: new Date(Math.max(Date.now(), new Date(i.vence_en).getTime()) + 30 * DIA).toISOString() });
+      avisar('Acceso extendido 30 días.');
+    });
+    accion('[data-revocar]', async (b) => { const i = inscDe(b, 'revocar'); await API.adminActualizarInscripcion(i.id, { revocada: !i.revocada }); avisar(i.revocada ? 'Acceso reactivado.' : 'Acceso suspendido.'); });
+    accion('[data-intento]', async (b) => { const i = inscDe(b, 'intento'); await API.adminActualizarInscripcion(i.id, { intentos_extra: (i.intentos_extra || 0) + 1 }); avisar('Se habilitó un intento más.'); });
   }
 
   // ---------- Certificados (panel) ----------
@@ -1084,7 +1469,7 @@
         case 'recuperar': return vistaRecuperar();
         case 'nueva-clave': return vistaNuevaClave();
         case 'perfil': return vistaPerfil();
-        case 'admin': return await vistaAdmin(p[1]);
+        case 'admin': return await vistaAdmin(p[1], p[2]);
         case 'examen': return await vistaExamen(p[1]);
         case 'certificados': return await vistaCertificados();
         case 'verificar': return await vistaVerificar(decodeURIComponent(p[1] || ''));
@@ -1096,7 +1481,10 @@
   async function cargarSesion(sesion) {
     estado.sesion = sesion;
     estado.perfil = null;
-    if (sesion) { try { estado.perfil = await API.perfil(sesion.user.id); } catch (_) { /* perfil aún no disponible */ } }
+    if (sesion) {
+      try { estado.perfil = await API.perfil(sesion.user.id); } catch (_) { /* perfil aún no disponible */ }
+      API.registrarAcceso().catch(() => {});
+    }
   }
 
   async function iniciar() {

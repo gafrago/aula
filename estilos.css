@@ -388,6 +388,53 @@ code { font-size: .92em; background: #E1E8EC; padding: .1em .35em; border-radius
 .boton-chico-ok { border-color: var(--verde); color: var(--verde); font-weight: 600; }
 .boton-chico-peligro { border-color: var(--rojo); background: var(--rojo); color: #fff; }
 
+/* ---------- Aprobaciones y seguimiento ---------- */
+.nav .nav-panel { display: inline-flex; align-items: center; gap: .4rem; }
+.nav-contador {
+  background: var(--senal); color: var(--senal-tinta); font: 700 .78rem/1 var(--texto);
+  min-width: 1.35rem; height: 1.35rem; padding: 0 .35rem; border-radius: 99px; display: inline-grid; place-items: center;
+}
+.nav-contador[hidden] { display: none; }
+.aviso-cuenta { margin: 1.5rem 0; }
+
+.seccion-panel { margin-bottom: 2.75rem; }
+.seccion-cabecera { display: flex; justify-content: space-between; align-items: flex-end; gap: 1rem; flex-wrap: wrap; margin-bottom: .25rem; }
+.seccion-cabecera .titulo-seccion { margin-bottom: 0; }
+.seccion-panel > .nota { margin: .4rem 0 1rem; max-width: 80ch; }
+.vacio-bloque { background: var(--blanco); border: 1px dashed #B9C6CF; border-radius: 10px; padding: 1.25rem; color: var(--gris); margin: 0; }
+.campo-linea { display: flex; align-items: center; gap: .6rem; }
+.campo-linea select { width: auto; }
+.plegable { margin: 1rem 0; }
+.plegable > summary { cursor: pointer; font-weight: 600; color: var(--cielo); padding: .4rem 0; }
+.plegable[open] > summary { margin-bottom: .6rem; }
+.enlace-ficha { font-weight: 600; color: var(--tinta); }
+.enlace-ficha:hover { color: var(--azul); }
+.barra-h { display: inline-block; width: 90px; height: 8px; background: var(--papel); border-radius: 99px; overflow: hidden; vertical-align: middle; }
+.barra-h span { display: block; height: 100%; background: var(--cielo); }
+
+.ficha-cab { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; flex-wrap: wrap; }
+.ficha-cab .bajada { margin-bottom: 1rem; }
+.ficha-datos { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1px; background: var(--linea); border: 1px solid var(--linea); border-radius: 10px; overflow: hidden; margin: 1rem 0 2.5rem; }
+.ficha-datos div { background: var(--blanco); padding: .9rem 1.1rem; }
+.ficha-datos dt { font-size: .85rem; color: var(--gris); }
+.ficha-datos dd { margin: 0; font-weight: 600; }
+.ficha-cursos { display: grid; gap: 1.25rem; }
+.ficha-curso h3 { font: 600 1.5rem/1.15 var(--display); margin: 0; }
+.ficha-curso h4 { font: 600 1.15rem var(--display); margin: 1.25rem 0 .5rem; }
+.ficha-curso-cab { display: flex; align-items: center; gap: .75rem; flex-wrap: wrap; }
+.ficha-curso .curso-meta { margin: .35rem 0 .75rem; }
+.ficha-acciones { margin-bottom: 1rem; flex-wrap: wrap; }
+.ficha-avance { display: flex; align-items: center; gap: .6rem; margin: 0; }
+.ficha-avance .barra-h { width: 160px; height: 10px; }
+.ficha-modulos { padding-left: 1.2rem; margin: 0; display: grid; gap: .6rem; }
+.ficha-materiales { list-style: none; padding: 0; margin: .3rem 0 0; display: grid; gap: .2rem; }
+.ficha-materiales li { display: flex; align-items: center; gap: .5rem; color: var(--gris); font-size: .95rem; }
+.ficha-materiales li.visto { color: var(--tinta); }
+.ficha-materiales small { color: var(--gris); }
+.tabla-compacta { min-width: 0; border: 1px solid var(--linea); border-radius: 8px; }
+.tabla-compacta th, .tabla-compacta td { padding: .5rem .8rem; }
+.ficha-cert { margin: .9rem 0 0; }
+
 /* ---------- Pie ---------- */
 .pie { background: var(--cielo); color: #C5D4DF; font-size: .95rem; }
 .pie-interior { max-width: var(--ancho); margin: 0 auto; padding: 2rem 20px; display: flex; justify-content: space-between; gap: 1rem 3rem; flex-wrap: wrap; }
@@ -425,6 +472,7 @@ code { font-size: .92em; background: #E1E8EC; padding: .1em .35em; border-radius
   .responsable-sello { width: 72px; height: 72px; font-size: 1.15rem; }
   .filtros, .filtros.filtros-2 { grid-template-columns: 1fr; }
   .verif-datos { grid-template-columns: 1fr; }
+  .ficha-datos { grid-template-columns: 1fr 1fr; }
   .examen-respondidas { display: none; }
   .marca-nombre { font-size: 1.25rem; }
   .datos-curso { gap: 1rem 1.75rem; }

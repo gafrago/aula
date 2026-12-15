@@ -107,9 +107,33 @@
     },
     async verificar(codigo) { return ok(await sb.rpc('verificar_certificado', { p_codigo: codigo })); },
 
+    async registrarAcceso() { return ok(await sb.rpc('registrar_acceso')); },
+
     // ---------- Administración ----------
+    async adminPendientes() { return ok(await sb.rpc('admin_pendientes')); },
+    async adminResolverCuenta(usuarioId, aprobar) {
+      return ok(await sb.rpc('admin_resolver_cuenta', { p_usuario: usuarioId, p_aprobar: aprobar }));
+    },
+    async adminResolverInscripcion(inscId, aprobar) {
+      return ok(await sb.rpc('admin_resolver_inscripcion', { p_inscripcion: inscId, p_aprobar: aprobar }));
+    },
+    async adminPerfiles() {
+      return ok(await sb.from('perfiles').select('*').order('creado_en', { ascending: false }));
+    },
+    // Todo lo de un alumno, para su ficha
+    async adminAlumno(id) {
+      const [perfil, insc, prog, ints, certs] = await Promise.all([
+        sb.from('perfiles').select('*').eq('id', id).single().then(ok),
+        sb.from('inscripciones').select('*, cursos(id, slug, titulo, examen_intentos)').eq('usuario_id', id).order('inscripto_en').then(ok),
+        sb.from('progreso').select('material_id, completado_en').eq('usuario_id', id).then(ok),
+        sb.from('intentos').select('id, curso_id, iniciado_en, entregado_en, nota, aprobado, estado, correctas, total')
+          .eq('usuario_id', id).order('iniciado_en').then(ok),
+        sb.from('certificados').select('*').eq('usuario_id', id).then(ok),
+      ]);
+      return { perfil, insc, prog, ints, certs };
+    },
     async adminIntentos() {
-      return ok(await sb.from('intentos').select('usuario_id, curso_id, nota, aprobado, estado'));
+      return ok(await sb.from('intentos').select('usuario_id, curso_id, nota, aprobado, estado, iniciado_en'));
     },
     async adminCertificados() {
       return ok(await sb.from('certificados')
@@ -126,7 +150,7 @@
         .order('inscripto_en', { ascending: false }));
     },
     async adminProgreso() {
-      return ok(await sb.from('progreso').select('usuario_id, materiales(modulos(curso_id))'));
+      return ok(await sb.from('progreso').select('usuario_id, completado_en, materiales(modulos(curso_id))'));
     },
     async adminTotalMateriales() {
       return ok(await sb.from('materiales').select('id, modulos(curso_id)'));
