@@ -86,9 +86,11 @@
         { usuario_id: usuarioId, material_id: materialId }, { ignoreDuplicates: true }));
       return ok(await sb.from('progreso').delete().eq('usuario_id', usuarioId).eq('material_id', materialId));
     },
-    // Link temporal (5 minutos) a un archivo privado
-    async urlArchivo(ruta) {
-      return ok(await sb.storage.from('materiales').createSignedUrl(ruta, 300)).signedUrl;
+    // Link temporal (5 minutos) a un archivo privado.
+    // descargar = true fuerza la descarga en lugar de abrirlo en el navegador.
+    async urlArchivo(ruta, descargar = false) {
+      const opciones = descargar ? { download: ruta.split('/').pop() } : undefined;
+      return ok(await sb.storage.from('materiales').createSignedUrl(ruta, 300, opciones)).signedUrl;
     },
 
     // ---------- Administración ----------

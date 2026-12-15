@@ -344,18 +344,32 @@
       return `<div class="recurso"><a class="boton" href="${esc(m.url)}" target="_blank" rel="noopener">Ver el video</a></div>`;
     }
     if (m.tipo === 'archivo') {
-      const esPdf = /\.pdf$/i.test(m.ruta_archivo || '');
+      const t = tipoArchivo(m.ruta_archivo);
       return `<div class="recurso">
-        <p>${esPdf ? 'Documento PDF' : 'Archivo del curso'}: <strong>${esc((m.ruta_archivo || '').split('/').pop())}</strong></p>
-        <button class="boton" type="button" id="btn-archivo">Abrir ${esPdf ? 'el PDF' : 'el archivo'}</button>
-        <p class="nota">El enlace es personal y vence a los 5 minutos.</p>
         ${m.contenido ? `<div class="texto">${md(m.contenido)}</div>` : ''}
+        <p class="recurso-archivo"><span class="recurso-ext">${esc(t.ext)}</span> <strong>${esc((m.ruta_archivo || '').split('/').pop())}</strong></p>
+        <button class="boton boton-senal" type="button" id="btn-archivo">${t.accion}</button>
+        <p class="nota">${t.descarga ? 'Guardalo en tu carpeta del curso. ' : ''}El enlace es personal y vence a los 5 minutos.</p>
       </div>`;
     }
     return '';
   }
 
+  // PDF se abre en otra pestaña; planillas y demás archivos se descargan
+  function tipoArchivo(ruta) {
+    const ext = ((ruta || '').split('.').pop() || '').toLowerCase();
+    if (ext === 'pdf') return { ext: 'PDF', accion: 'Abrir el PDF', descarga: false };
+    if (['xlsx', 'xls', 'csv'].includes(ext)) return { ext: ext.toUpperCase(), accion: 'Descargar la planilla', descarga: true };
+    if (ext === 'pbix') return { ext: 'PBIX', accion: 'Descargar el archivo de Power BI', descarga: true };
+    return { ext: ext.toUpperCase() || 'ARCHIVO', accion: 'Descargar el archivo', descarga: true };
+  }
+
   async function abrirArchivo(ruta) {
+    if (tipoArchivo(ruta).descarga) {
+      try { location.href = await API.urlArchivo(ruta, true); }
+      catch (e) { avisar(e.message, 'error'); }
+      return;
+    }
     const ventana = window.open('', '_blank');   // se abre antes para que el navegador no la bloquee
     try {
       const url = await API.urlArchivo(ruta);

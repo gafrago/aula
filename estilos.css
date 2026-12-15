@@ -242,7 +242,7 @@ code { font-size: .92em; background: #E1E8EC; padding: .1em .35em; border-radius
 .tilde { flex: none; width: 15px; height: 15px; margin-top: 2px; border: 1.5px solid #9AABB7; border-radius: 50%; }
 .tilde-si { background: var(--verde); border-color: var(--verde); position: relative; }
 .tilde-si::after { content: ''; position: absolute; left: 4px; top: 1px; width: 4px; height: 8px; border: solid #fff; border-width: 0 2px 2px 0; transform: rotate(45deg); }
-.aula-contenido { padding: 2.5rem clamp(20px, 5vw, 64px) 4rem; max-width: 880px; }
+.aula-contenido { padding: 2.5rem clamp(20px, 5vw, 64px) 4rem; max-width: 880px; min-width: 0; }
 .aula-ubicacion { color: var(--gris); margin: 0 0 .5rem; }
 .aula-minutos { color: var(--gris); font-size: .95rem; margin: 0 0 2rem; }
 .aula-pie {
@@ -268,6 +268,36 @@ code { font-size: .92em; background: #E1E8EC; padding: .1em .35em; border-radius
 .lectura pre code { background: none; padding: 0; color: inherit; }
 .recurso { background: var(--blanco); border: 1px solid var(--linea); border-radius: 10px; padding: 1.5rem; }
 .recurso p:first-child { margin-top: 0; }
+.recurso .texto { margin-bottom: 1.25rem; }
+.recurso-archivo { display: flex; align-items: center; gap: .6rem; flex-wrap: wrap; }
+.recurso-ext { font: 700 .75rem/1 var(--texto); letter-spacing: .03em; background: #1E6B3C; color: #fff; padding: .35rem .5rem; border-radius: 4px; }
+
+/* respuestas desplegables */
+.lectura details { margin: 1.75rem 0 1rem; border: 1px solid var(--linea); border-radius: 8px; background: var(--blanco); }
+.lectura summary {
+  cursor: pointer; padding: .85rem 1.1rem; font-weight: 600; color: var(--cielo);
+  list-style: none; display: flex; align-items: center; gap: .6rem;
+}
+.lectura summary::-webkit-details-marker { display: none; }
+.lectura summary::before {
+  content: ''; width: 9px; height: 9px; border: solid var(--cielo); border-width: 0 2px 2px 0;
+  transform: rotate(-45deg); transition: transform .15s ease;
+}
+.lectura details[open] summary::before { transform: rotate(45deg); }
+.lectura details[open] summary { border-bottom: 1px solid var(--linea); background: #F6F9FA; border-radius: 8px 8px 0 0; }
+.lectura details > :not(summary) { margin-left: 1.1rem; margin-right: 1.1rem; }
+.lectura details > :last-child { margin-bottom: 1rem; }
+
+/* diagramas */
+.lectura figure.diagrama { margin: 1.75rem 0; }
+.lectura figure.diagrama svg { width: 100%; height: auto; display: block; max-width: 680px; }
+.lectura figcaption { font-size: .9rem; color: var(--gris); margin-top: .6rem; max-width: 68ch; }
+
+/* listas de control */
+.lectura ul:has(> li > input[type=checkbox]) { list-style: none; padding-left: .25rem; }
+.lectura li > input[type=checkbox] { width: 16px; height: 16px; margin: 0 .5rem 0 0; vertical-align: -2px; accent-color: var(--verde); }
+
+.lectura code { word-break: break-word; }
 .video { position: relative; aspect-ratio: 16 / 9; background: #000; border-radius: 10px; overflow: hidden; }
 .video iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
 
