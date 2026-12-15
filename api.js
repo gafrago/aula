@@ -93,7 +93,33 @@
       return ok(await sb.storage.from('materiales').createSignedUrl(ruta, 300, opciones)).signedUrl;
     },
 
+    // ---------- Examen y certificados ----------
+    async estadoExamen(cursoId) { return ok(await sb.rpc('estado_examen', { p_curso: cursoId })); },
+    async iniciarExamen(cursoId) { return ok(await sb.rpc('iniciar_examen', { p_curso: cursoId })); },
+    async entregarExamen(intentoId, respuestas) {
+      return ok(await sb.rpc('entregar_examen', { p_intento: intentoId, p_respuestas: respuestas }));
+    },
+    async misCertificados() {
+      return ok(await sb.from('certificados')
+        .select('*, cursos(slug, requiere_proyecto)')
+        .neq('estado', 'anulado')
+        .order('creado_en', { ascending: false }));
+    },
+    async verificar(codigo) { return ok(await sb.rpc('verificar_certificado', { p_codigo: codigo })); },
+
     // ---------- Administración ----------
+    async adminIntentos() {
+      return ok(await sb.from('intentos').select('usuario_id, curso_id, nota, aprobado, estado'));
+    },
+    async adminCertificados() {
+      return ok(await sb.from('certificados')
+        .select('*, cursos(slug, requiere_proyecto), perfiles(email, unidad)')
+        .order('creado_en', { ascending: false }));
+    },
+    async adminActualizarCertificado(id, cambios) {
+      return ok(await sb.from('certificados').update(cambios).eq('id', id)
+        .select('*, cursos(slug, requiere_proyecto), perfiles(email, unidad)').single());
+    },
     async adminInscripciones() {
       return ok(await sb.from('inscripciones')
         .select('*, perfiles(id, email, nombre, apellido, grado, unidad, legajo), cursos(id, slug, titulo)')

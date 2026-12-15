@@ -312,11 +312,81 @@ code { font-size: .92em; background: #E1E8EC; padding: .1em .35em; border-radius
 .tabla th { text-align: left; font-weight: 600; padding: .8rem 1rem; background: var(--papel); border-bottom: 1px solid var(--linea); white-space: nowrap; }
 .tabla td { padding: .8rem 1rem; border-bottom: 1px solid var(--linea); vertical-align: top; }
 .tabla small { color: var(--gris); }
+.tabla td.nw { white-space: nowrap; }
 .tabla tr:last-child td { border-bottom: 0; }
 .acciones-fila { display: flex; gap: .4rem; }
 .mini-barra { display: inline-block; width: 52px; height: 6px; background: var(--papel); border-radius: 99px; overflow: hidden; vertical-align: middle; }
 .mini-barra span { display: block; height: 100%; background: var(--verde); }
 .vacio { text-align: center; color: var(--gris); padding: 2rem !important; }
+
+/* ---------- Examen ---------- */
+.chip-pendiente { background: #FFF1BF; color: #6B5300; }
+.texto-ok { color: var(--verde); font-weight: 600; }
+.examen-info { margin-top: 2.75rem; padding-top: 2rem; border-top: 1px solid var(--linea); }
+.lista-datos { padding-left: 1.2rem; margin: .5rem 0 1.25rem; }
+.lista-datos li { margin-bottom: .35rem; }
+.requisitos { list-style: none; padding: 0; margin: 0 0 1.25rem; display: grid; gap: .45rem; }
+.requisitos li { display: flex; align-items: center; gap: .6rem; font-weight: 500; }
+.requisitos li::before { content: ''; flex: none; width: 18px; height: 18px; border-radius: 50%; }
+.req-ok::before { background: var(--verde) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18'%3E%3Cpath d='M5 9.5l2.5 2.5L13 6.5' stroke='%23fff' stroke-width='2' fill='none'/%3E%3C/svg%3E") center / contain no-repeat; }
+.req-no::before { border: 2px solid #B9C6CF; }
+.req-no { color: var(--gris); }
+.aviso-bloque { background: #FFF8D6; border-left: 4px solid var(--senal); padding: .85rem 1.1rem; border-radius: 0 var(--radio) var(--radio) 0; margin: 1rem 0; }
+
+.wp-examen .wp-titulo { color: var(--cielo); text-decoration: none; }
+.wp-examen .wp-titulo:hover { text-decoration: underline; }
+.wp-examen .wp-resumen { font-size: .9rem; }
+
+.examen-barra { position: sticky; top: 0; z-index: 5; background: var(--cielo); color: #fff; border-bottom: 3px solid var(--senal); }
+.examen-barra-interior { max-width: 640px; margin: 0 auto; padding: .7rem 20px; display: flex; align-items: center; gap: 1rem; }
+.examen-curso { flex: 1; min-width: 0; font: 600 1.05rem var(--display); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.examen-respondidas { color: #C5D4DF; font-size: .9rem; white-space: nowrap; }
+.examen-reloj { font: 700 1.6rem/1 var(--display); font-variant-numeric: tabular-nums; background: rgba(255,255,255,.1); padding: .3rem .6rem; border-radius: 4px; min-width: 4.2ch; text-align: center; }
+.examen-reloj.reloj-alerta { background: #C0392B; }
+.examen-form { display: grid; gap: 1.25rem; }
+.pregunta { border: 1px solid var(--linea); background: var(--blanco); border-radius: 10px; padding: 1.25rem 1.25rem 1rem; margin: 0; min-width: 0; }
+.pregunta legend { float: left; width: 100%; padding: 0; margin-bottom: .9rem; font-weight: 600; font-size: 1.08rem; line-height: 1.45; }
+.pregunta legend + * { clear: both; }
+.pregunta-num { display: block; font: 500 .85rem var(--texto); color: var(--gris); margin-bottom: .25rem; }
+.opcion { display: flex; gap: .7rem; align-items: flex-start; padding: .65rem .75rem; margin: 0 -.25rem .35rem; border: 1px solid transparent; border-radius: 6px; cursor: pointer; line-height: 1.4; }
+.opcion:hover { background: var(--papel); }
+.opcion input { flex: none; width: 18px; height: 18px; margin-top: .12rem; accent-color: var(--cielo); }
+.opcion:has(input:checked) { background: #FFF6CC; border-color: var(--senal); }
+.examen-entrega { display: grid; gap: .75rem; justify-items: start; padding: .5rem 0 2rem; }
+
+.resultado { text-align: center; }
+.resultado .acciones { justify-content: center; }
+.resultado-nota span {
+  display: inline-grid; place-items: center; width: 132px; height: 132px; border-radius: 50%;
+  font: 700 2.4rem var(--display); border: 6px solid var(--linea); margin-bottom: .5rem;
+}
+.resultado-ok .resultado-nota span { border-color: var(--verde); color: var(--verde); }
+.resultado-no .resultado-nota span { border-color: #C0392B; color: #A8322A; }
+
+/* ---------- Certificados y verificación ---------- */
+.cert-acciones { display: flex; flex-wrap: wrap; gap: .5rem; }
+.verificar-form { margin-bottom: 1.5rem; }
+.verif { border-width: 2px; }
+.verif-ok { border-color: var(--verde); }
+.verif-no { border-color: #E0A39C; }
+.verif-estado { display: flex; align-items: center; gap: .6rem; font: 700 1.6rem var(--display); margin: 0 0 1.25rem; }
+.verif-ok .verif-estado { color: var(--verde); }
+.verif-no .verif-estado { color: var(--rojo); }
+.verif-ok .verif-estado::before { content: ''; width: 30px; height: 30px; border-radius: 50%; background: var(--verde) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18'%3E%3Cpath d='M5 9.5l2.5 2.5L13 6.5' stroke='%23fff' stroke-width='2' fill='none'/%3E%3C/svg%3E") center / contain no-repeat; }
+.verif-datos { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem 1.5rem; margin: 0 0 1.25rem; }
+.verif-datos dt { font-size: .85rem; color: var(--gris); }
+.verif-datos dd { margin: 0; font-weight: 600; font-size: 1.08rem; }
+
+/* ---------- Pestañas del panel ---------- */
+.pestanas { display: flex; gap: .25rem; border-bottom: 2px solid var(--linea); margin: 0 0 1.5rem; }
+.pestanas a { padding: .7rem 1.1rem; text-decoration: none; color: var(--gris); font-weight: 600; border-bottom: 3px solid transparent; margin-bottom: -2px; display: flex; align-items: center; gap: .45rem; }
+.pestanas a:hover { color: var(--cielo); }
+.pestanas a.activa { color: var(--cielo); border-bottom-color: var(--senal); }
+.pestana-contador { background: var(--senal); color: var(--senal-tinta); font-size: .78rem; min-width: 1.4rem; height: 1.4rem; padding: 0 .35rem; border-radius: 99px; display: inline-grid; place-items: center; }
+.resumen-admin.resumen-3 { grid-template-columns: repeat(3, 1fr); }
+.filtros.filtros-2 { grid-template-columns: 2fr 1fr; }
+.boton-chico-ok { border-color: var(--verde); color: var(--verde); font-weight: 600; }
+.boton-chico-peligro { border-color: var(--rojo); background: var(--rojo); color: #fff; }
 
 /* ---------- Pie ---------- */
 .pie { background: var(--cielo); color: #C5D4DF; font-size: .95rem; }
@@ -324,6 +394,8 @@ code { font-size: .92em; background: #E1E8EC; padding: .1em .35em; border-radius
 .pie p { margin: 0; }
 .pie strong { color: #fff; font-weight: 600; }
 .pie-aviso { max-width: 44ch; color: #94ABBC; }
+.pie a { color: #D7E3EC; }
+.pie a:hover { color: #fff; }
 
 /* ---------- Aviso flotante ---------- */
 .aviso-flotante {
@@ -344,14 +416,16 @@ code { font-size: .92em; background: #E1E8EC; padding: .1em .35em; border-radius
   .aula { grid-template-columns: 1fr; }
   .aula-indice { border-right: 0; border-bottom: 1px solid var(--linea); }
   .filtros { grid-template-columns: 1fr 1fr; }
-  .resumen-admin { grid-template-columns: repeat(2, 1fr); }
+  .resumen-admin, .resumen-admin.resumen-3 { grid-template-columns: repeat(2, 1fr); }
 }
 @media (max-width: 560px) {
   .dos-col { grid-template-columns: 1fr; }
   .panel { padding: 1.4rem; }
   .responsable { grid-template-columns: 1fr; }
   .responsable-sello { width: 72px; height: 72px; font-size: 1.15rem; }
-  .filtros { grid-template-columns: 1fr; }
+  .filtros, .filtros.filtros-2 { grid-template-columns: 1fr; }
+  .verif-datos { grid-template-columns: 1fr; }
+  .examen-respondidas { display: none; }
   .marca-nombre { font-size: 1.25rem; }
   .datos-curso { gap: 1rem 1.75rem; }
 }

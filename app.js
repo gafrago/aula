@@ -83,6 +83,7 @@
     }
     nav.innerHTML = `
       <a href="#/mis-cursos">Mis cursos</a>
+      <a href="#/certificados">Certificados</a>
       ${estado.perfil?.es_admin ? '<a href="#/admin">Panel</a>' : ''}
       <a href="#/perfil">Mi perfil</a>
       <button class="nav-salir" type="button" id="btn-salir">Salir</button>`;
@@ -105,7 +106,7 @@
       <h1 class="titulo-seccion">Falta conectar la base de datos</h1>
       <p>Abrí el archivo <code>config.js</code> y completá <code>SUPABASE_URL</code> y
       <code>SUPABASE_ANON_KEY</code> con los datos de tu proyecto de Supabase
-      (Project Settings → API). La guía <code>LEEME.md</code> explica cada paso.</p>
+      (Project Settings → API). La guía de instalación explica cada paso.</p>
     </div></div>`);
   }
 
@@ -209,6 +210,7 @@
           <div class="texto">${md(c.descripcion)}</div>
           <h2 class="titulo-seccion">Programa</h2>
           ${ruta(c.modulos)}
+          ${bloqueExamenInfo(c)}
         </div>
         <aside class="detalle-lateral">
           <div class="panel panel-pegado">
@@ -240,16 +242,45 @@
     }
   }
 
+  function bloqueExamenInfo(c) {
+    if (!c.examen_preguntas) return '';
+    return `<section class="examen-info">
+      <h2 class="titulo-seccion">Examen final y certificado</h2>
+      <p>Al terminar el material rendís un examen online. Si lo aprobás, obtenés un
+      <strong>certificado de aprobación</strong> en PDF con código de verificación.</p>
+      <ul class="lista-datos">
+        <li><strong>${c.examen_preguntas} preguntas</strong> elegidas al azar, de opción múltiple</li>
+        <li><strong>${c.examen_minutos} minutos</strong> para responder</li>
+        <li>Se aprueba con <strong>${c.examen_nota_minima} %</strong> o más</li>
+        <li><strong>${c.examen_intentos} intentos</strong> como máximo</li>
+        ${c.examen_requiere_material ? '<li>Para rendir, tenés que haber marcado como visto todo el material</li>' : ''}
+        ${c.requiere_proyecto ? '<li>Además, el certificado se emite cuando el responsable revisa tu <strong>proyecto final</strong></li>' : ''}
+      </ul>
+    </section>`;
+  }
+
+  // Estado del examen en una frase corta (para el índice del aula)
+  function resumenExamen(ex) {
+    if (!ex) return { clase: '', texto: 'Disponible al completar el material' };
+    if (ex.certificado) return ex.certificado.estado === 'pendiente'
+      ? { clase: 'wp-hecho', texto: 'Aprobado. Certificado en revisión' }
+      : { clase: 'wp-hecho', texto: 'Aprobado. Certificado disponible' };
+    if (ex.intento_en_curso) return { clase: 'wp-actual', texto: 'Examen en curso' };
+    if (ex.habilitado) return { clase: 'wp-actual', texto: 'Disponible para rendir' };
+    return { clase: '', texto: `Material visto: ${ex.material_vistos} de ${ex.material_total}` };
+  }
+
   // ---------- Aula ----------
   async function vistaAula(slug, materialId) {
     if (!requiereSesion()) return;
     cargando();
     const c = await API.curso(slug);
     if (!c) return error(new Error('No encontramos ese curso.'));
-    const [insc, mats, prog] = await Promise.all([
+    const [insc, mats, prog, ex] = await Promise.all([
       API.misInscripciones().then((l) => l.find((i) => i.curso_id === c.id)),
       API.materiales(c.id),
       API.progreso(estado.sesion.user.id),
+      API.estadoExamen(c.id).catch(() => null),
     ]);
     if (!estado.perfil?.es_admin && !vigente(insc)) return ir('#/curso/' + slug);
 
@@ -289,6 +320,13 @@
                       ${esc(m.titulo)}</a></li>`).join('')}
                 </ul>
               </li>`).join('')}
+            ${c.examen_preguntas ? (() => { const r = resumenExamen(ex); return `
+              <li class="wp wp-examen ${r.clase}">
+                <span class="wp-marca" aria-hidden="true"></span>
+                <span class="wp-num">Final</span>
+                <a class="wp-titulo" href="#/examen/${esc(slug)}">Examen y certificado</a>
+                <span class="wp-resumen">${esc(r.texto)}</span>
+              </li>`; })() : ''}
           </ol>
         </aside>
 
@@ -304,7 +342,8 @@
             </label>
             <div class="aula-nav">
               ${ant ? `<a class="boton boton-claro" href="#/aula/${esc(slug)}/${ant.id}">Anterior</a>` : ''}
-              ${sig ? `<a class="boton boton-senal" href="#/aula/${esc(slug)}/${sig.id}" id="btn-sig">Siguiente</a>` : ''}
+              ${sig ? `<a class="boton boton-senal" href="#/aula/${esc(slug)}/${sig.id}" id="btn-sig">Siguiente</a>`
+                : c.examen_preguntas ? `<a class="boton boton-senal" href="#/examen/${esc(slug)}" id="btn-sig">Ir al examen final</a>` : ''}
             </div>
           </div>
         </article>
@@ -375,6 +414,289 @@
       const url = await API.urlArchivo(ruta);
       if (ventana) ventana.location = url; else location.href = url;
     } catch (e) { if (ventana) ventana.close(); avisar(e.message, 'error'); }
+  }
+
+  // =================================================================
+  //  EXAMEN FINAL
+  // =================================================================
+  let reloj = null;                       // temporizador del examen en curso
+  const detenerReloj = () => { clearInterval(reloj); reloj = null; };
+  const claveRespuestas = (id) => 'examen:' + id;
+  const leerLocal = (k) => { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch (_) { return null; } };
+  const guardarLocal = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (_) { /* sin almacenamiento */ } };
+  const borrarLocal = (k) => { try { localStorage.removeItem(k); } catch (_) { /* sin almacenamiento */ } };
+
+  async function vistaExamen(slug) {
+    if (!requiereSesion()) return;
+    cargando();
+    const c = await API.curso(slug);
+    if (!c) return error(new Error('No encontramos ese curso.'));
+    const ex = await API.estadoExamen(c.id);
+    const volverAula = `<p class="volver"><a href="#/aula/${esc(slug)}">${esc(c.titulo)}</a></p>`;
+
+    // Ya aprobado
+    if (ex.certificado) {
+      return pintar(`<div class="envoltura angosta bloque">${volverAula}
+        <div class="panel resultado resultado-ok">
+          <h1 class="titulo-grande">Examen aprobado</h1>
+          <p>Tu mejor nota: <strong>${formatoNota(ex.mejor_nota)} %</strong>.</p>
+          ${ex.certificado.estado === 'pendiente' ? textoPendiente() :
+            `<p>Tu certificado está listo.</p>
+             <div class="acciones"><a class="boton boton-senal" href="#/certificados">Ver mis certificados</a></div>`}
+        </div></div>`);
+    }
+
+    const filas = [
+      [`Material visto: ${ex.material_vistos} de ${ex.material_total}`, ex.material_vistos >= ex.material_total || !c.examen_requiere_material],
+      [`Intentos usados: ${ex.intentos_usados} de ${ex.intentos_max}`, ex.intentos_usados < ex.intentos_max || !!ex.intento_en_curso],
+    ];
+    const enCurso = !!ex.intento_en_curso;
+    pintar(`<div class="envoltura angosta bloque">${volverAula}
+      <div class="panel">
+        <h1 class="titulo-grande">Examen final</h1>
+        <p class="bajada">${esc(c.titulo)}</p>
+        <ul class="lista-datos">
+          <li><strong>${ex.preguntas} preguntas</strong> de opción múltiple, elegidas al azar</li>
+          <li><strong>${ex.minutos} minutos</strong>. El tiempo corre aunque cierres la página</li>
+          <li>Se aprueba con <strong>${ex.nota_minima} %</strong> o más</li>
+          <li>Cuando se termina el tiempo, el examen se entrega solo con lo que hayas respondido</li>
+        </ul>
+        <ul class="requisitos">${filas.map(([t, okk]) => `<li class="${okk ? 'req-ok' : 'req-no'}">${esc(t)}</li>`).join('')}</ul>
+        ${ex.mejor_nota != null ? `<p class="nota">Tu mejor nota hasta ahora: ${formatoNota(ex.mejor_nota)} %.</p>` : ''}
+        ${ex.habilitado || enCurso
+          ? `<div class="acciones"><button class="boton boton-senal" type="button" id="btn-empezar">${enCurso ? 'Continuar el examen' : 'Comenzar el examen'}</button></div>
+             ${enCurso ? '' : '<p class="nota">Al tocar el botón empieza a correr el tiempo.</p>'}`
+          : `<p class="aviso-bloque">${esc(ex.motivo)}</p>
+             ${/material/.test(ex.motivo || '') ? `<div class="acciones"><a class="boton" href="#/aula/${esc(slug)}">Volver al material</a></div>` : ''}
+             ${/perfil/i.test(ex.motivo || '') ? `<div class="acciones"><a class="boton" href="#/perfil">Completar mi perfil</a></div>` : ''}`}
+      </div></div>`);
+
+    const btn = document.getElementById('btn-empezar');
+    if (btn) btn.onclick = async () => {
+      btn.disabled = true; btn.textContent = 'Preparando…';
+      try { rendirExamen(c, await API.iniciarExamen(c.id)); }
+      catch (e) { avisar(e.message, 'error'); btn.disabled = false; btn.textContent = 'Comenzar el examen'; }
+    };
+  }
+
+  function textoPendiente() {
+    return `<p>Aprobaste el examen. Para recibir el certificado, enviá tu <strong>proyecto final</strong> (el PDF del tablero)
+      a <a href="mailto:${esc(M.contacto)}">${esc(M.contacto)}</a>. El certificado se emite cuando el responsable lo revisa.</p>`;
+  }
+
+  const formatoNota = (n) => String(Number(n)).replace('.', ',');
+
+  function rendirExamen(c, intento) {
+    const clave = claveRespuestas(intento.id);
+    const resp = leerLocal(clave) || {};
+    const desfase = new Date(intento.ahora).getTime() - Date.now();   // corrige la hora de la PC
+    const vence = new Date(intento.vence_en).getTime();
+    const total = intento.preguntas.length;
+
+    pintar(`<div class="examen">
+      <div class="examen-barra" role="region" aria-label="Estado del examen">
+        <div class="examen-barra-interior">
+          <span class="examen-curso">${esc(c.titulo)}</span>
+          <span class="examen-respondidas" id="ex-respondidas"></span>
+          <span class="examen-reloj" id="ex-reloj" aria-live="off"></span>
+        </div>
+      </div>
+      <div class="envoltura angosta bloque">
+        <form id="f-examen" class="examen-form">
+          ${intento.preguntas.map((p, k) => `
+            <fieldset class="pregunta" id="p-${p.id}">
+              <legend><span class="pregunta-num">Pregunta ${k + 1} de ${total}</span>${esc(p.enunciado)}</legend>
+              ${p.opciones.map((o) => `
+                <label class="opcion">
+                  <input type="radio" name="${p.id}" value="${o.i}" ${resp[p.id] === o.i ? 'checked' : ''}>
+                  <span>${esc(o.texto)}</span>
+                </label>`).join('')}
+            </fieldset>`).join('')}
+          <div class="examen-entrega">
+            <p class="form-error" role="alert" id="ex-aviso"></p>
+            <button class="boton boton-senal" type="submit" id="btn-entregar">Entregar examen</button>
+          </div>
+        </form>
+      </div>
+    </div>`);
+
+    const form = document.getElementById('f-examen');
+    const $resp = document.getElementById('ex-respondidas');
+    const $reloj = document.getElementById('ex-reloj');
+    const $aviso = document.getElementById('ex-aviso');
+    const $btn = document.getElementById('btn-entregar');
+    let confirmar = false, enviando = false;
+
+    const contar = () => {
+      const n = Object.keys(resp).length;
+      $resp.textContent = `${n} de ${total} respondidas`;
+      return n;
+    };
+    contar();
+    form.addEventListener('change', (ev) => {
+      if (ev.target.type !== 'radio') return;
+      resp[ev.target.name] = Number(ev.target.value);
+      guardarLocal(clave, resp);
+      contar();
+      confirmar = false; $aviso.textContent = ''; $btn.textContent = 'Entregar examen';
+    });
+
+    async function entregar(automatico) {
+      if (enviando) return;
+      enviando = true; detenerReloj();
+      $btn.disabled = true; $btn.textContent = 'Corrigiendo…';
+      try {
+        const r = await API.entregarExamen(intento.id, resp);
+        borrarLocal(clave);
+        mostrarResultado(c, r, automatico);
+      } catch (e) {
+        enviando = false; $btn.disabled = false; $btn.textContent = 'Entregar examen';
+        $aviso.textContent = e.message + ' Probá de nuevo.';
+      }
+    }
+
+    form.onsubmit = (ev) => {
+      ev.preventDefault();
+      const faltan = total - contar();
+      if (faltan > 0 && !confirmar) {
+        confirmar = true;
+        $aviso.textContent = `Te ${faltan === 1 ? 'falta 1 pregunta' : `faltan ${faltan} preguntas`} por responder. Tocá de nuevo para entregar igual.`;
+        $btn.textContent = 'Entregar igual';
+        return;
+      }
+      entregar(false);
+    };
+
+    const tic = () => {
+      const quedan = Math.max(0, vence - (Date.now() + desfase));
+      const m = Math.floor(quedan / 60000), s = Math.floor((quedan % 60000) / 1000);
+      $reloj.textContent = `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+      $reloj.classList.toggle('reloj-alerta', quedan < 120000);
+      if (quedan === 0) entregar(true);
+    };
+    detenerReloj();
+    tic();
+    reloj = setInterval(tic, 1000);
+  }
+
+  function mostrarResultado(c, r, automatico) {
+    const cert = r.certificado;
+    pintar(`<div class="envoltura angosta bloque">
+      <p class="volver"><a href="#/aula/${esc(c.slug)}">${esc(c.titulo)}</a></p>
+      <div class="panel resultado ${r.aprobado ? 'resultado-ok' : 'resultado-no'}">
+        ${automatico ? '<p class="nota">Se terminó el tiempo y el examen se entregó automáticamente.</p>' : ''}
+        <p class="resultado-nota"><span>${formatoNota(r.nota)} %</span></p>
+        <h1 class="titulo-grande">${r.aprobado ? '¡Aprobaste!' : r.fuera_de_tiempo ? 'Examen fuera de tiempo' : 'No alcanzaste la nota mínima'}</h1>
+        <p>Respondiste bien <strong>${r.correctas} de ${r.total}</strong> preguntas. La nota mínima es ${r.nota_minima} %.</p>
+        ${r.aprobado
+          ? (cert && cert.estado === 'pendiente' ? textoPendiente()
+            : `<p>Tu certificado ya está disponible. Código <strong>${esc(cert ? cert.codigo : '')}</strong>.</p>
+               <div class="acciones"><button class="boton boton-senal" type="button" id="btn-cert">Descargar el certificado (PDF)</button>
+               <a class="boton boton-claro" href="#/certificados">Mis certificados</a></div>`)
+          : `<p>Repasá el material, en especial las autoevaluaciones de cada módulo, y volvé a intentarlo.</p>
+             <div class="acciones"><a class="boton" href="#/examen/${esc(c.slug)}">Ver intentos disponibles</a>
+             <a class="boton boton-claro" href="#/aula/${esc(c.slug)}">Volver al material</a></div>`}
+      </div></div>`);
+    const b = document.getElementById('btn-cert');
+    if (b) b.onclick = async () => {
+      const lista = await API.misCertificados();
+      const x = lista.find((k) => k.codigo === cert.codigo);
+      if (x) descargarCertificado(x, b);
+    };
+  }
+
+  // =================================================================
+  //  CERTIFICADOS
+  // =================================================================
+  async function descargarCertificado(k, boton) {
+    const txt = boton.textContent;
+    boton.disabled = true; boton.textContent = 'Generando PDF…';
+    try {
+      await Certificado.descargar({
+        codigo: k.codigo, nombre: k.nombre, curso: k.curso_titulo, carga_horaria: k.carga_horaria,
+        nota: k.nota, emitido_en: k.emitido_en, con_proyecto: !!(k.cursos && k.cursos.requiere_proyecto),
+      });
+    } catch (e) { avisar('No se pudo generar el PDF: ' + e.message, 'error'); }
+    finally { boton.disabled = false; boton.textContent = txt; }
+  }
+
+  const urlVerificacion = (codigo) => `${location.origin}${location.pathname.replace(/index\.html$/, '')}#/verificar/${codigo}`;
+
+  async function vistaCertificados() {
+    if (!requiereSesion()) return;
+    cargando();
+    const lista = await API.misCertificados();
+    pintar(`<div class="envoltura angosta bloque">
+      <h1 class="titulo-grande">Mis certificados</h1>
+      ${lista.length ? `<div class="lista-cursos">${lista.map((k) => `
+        <article class="curso-fila cert-fila">
+          <div>
+            <h3>${esc(k.curso_titulo)}</h3>
+            <p class="curso-meta">${k.estado === 'pendiente'
+              ? 'Examen aprobado. Certificado en revisión del proyecto final'
+              : `Emitido el ${fecha(k.emitido_en)} · Código <strong>${esc(k.codigo)}</strong> · ${k.carga_horaria} h`}</p>
+          </div>
+          ${k.estado === 'pendiente' ? '<span class="chip chip-pendiente">En revisión</span>' : `
+          <div class="cert-acciones">
+            <button class="boton boton-senal" type="button" data-pdf="${k.id}">Descargar PDF</button>
+            <button class="boton boton-claro" type="button" data-copiar="${esc(k.codigo)}">Copiar enlace de verificación</button>
+          </div>`}
+        </article>`).join('')}</div>`
+      : `<div class="panel"><p>Todavía no tenés certificados. Se obtienen aprobando el examen final de cada curso.</p>
+         <a class="boton boton-senal" href="#/mis-cursos">Ir a mis cursos</a></div>`}
+    </div>`);
+    $main.querySelectorAll('[data-pdf]').forEach((b) => b.onclick = () => descargarCertificado(lista.find((k) => k.id === b.dataset.pdf), b));
+    $main.querySelectorAll('[data-copiar]').forEach((b) => b.onclick = async () => {
+      try { await navigator.clipboard.writeText(urlVerificacion(b.dataset.copiar)); avisar('Enlace copiado.'); }
+      catch (_) { avisar(urlVerificacion(b.dataset.copiar)); }
+    });
+    if (lista.some((k) => k.estado === 'emitido')) Certificado.preparar().catch(() => {});
+  }
+
+  async function vistaVerificar(codigo) {
+    const cod = (codigo || '').toUpperCase();
+    pintar(`<div class="envoltura angosta bloque">
+      <h1 class="titulo-grande">Verificar un certificado</h1>
+      <p class="bajada">Ingresá el código que figura en el certificado, por ejemplo <code>AG-2026-7F3A-91BC</code>, o escaneá su código QR.</p>
+      <form class="panel formulario verificar-form" id="f">
+        <label class="campo"><span>Código del certificado</span>
+          <input name="codigo" required autocomplete="off" spellcheck="false" value="${esc(cod)}" placeholder="AG-2026-0000-0000"></label>
+        <p class="form-error" role="alert"></p>
+        <button class="boton boton-senal" type="submit">Verificar</button>
+      </form>
+      <div id="resultado-verificacion" aria-live="polite"></div>
+    </div>`);
+    const f = document.getElementById('f');
+    const consultar = async (valor) => {
+      const $r = document.getElementById('resultado-verificacion');
+      $r.innerHTML = '<p class="cargando">Consultando…</p>';
+      const v = await API.verificar(valor.trim());
+      if (!v) {
+        $r.innerHTML = `<div class="panel verif verif-no"><h2 class="titulo-seccion">No encontramos ese certificado</h2>
+          <p>Revisá que el código esté bien escrito. Si el problema sigue, escribí a
+          <a href="mailto:${esc(M.contacto)}">${esc(M.contacto)}</a>.</p></div>`;
+        return;
+      }
+      const valido = v.estado === 'emitido';
+      $r.innerHTML = `<div class="panel verif ${valido ? 'verif-ok' : 'verif-no'}">
+        <p class="verif-estado">${valido ? 'Certificado válido' : 'Certificado anulado'}</p>
+        <dl class="verif-datos">
+          <div><dt>Otorgado a</dt><dd>${esc(v.nombre)}</dd></div>
+          <div><dt>Curso</dt><dd>${esc(v.curso)}</dd></div>
+          <div><dt>Carga horaria</dt><dd>${v.carga_horaria} horas</dd></div>
+          <div><dt>Fecha de emisión</dt><dd>${v.emitido_en ? fecha(v.emitido_en) : '—'}</dd></div>
+          <div><dt>Código</dt><dd>${esc(v.codigo)}</dd></div>
+        </dl>
+        <p class="nota">Emitido por ${esc(M.nombre)}. ${esc((C.CERTIFICADO || {}).leyenda || '')}</p>
+        ${valido ? '' : '<p class="nota nota-alerta">Este certificado fue anulado por el responsable y no tiene validez.</p>'}
+      </div>`;
+    };
+    f.onsubmit = (e) => { e.preventDefault(); enviar(f, async (d) => {
+      const valor = d.get('codigo').trim().toUpperCase();
+      history.replaceState(null, '', '#/verificar/' + encodeURIComponent(valor));
+      await consultar(valor);
+    }); };
+    if (cod) consultar(cod).catch((e) => avisar(e.message, 'error'));
   }
 
   // ---------- Mis cursos ----------
@@ -514,23 +836,60 @@
   }
 
   // ---------- Panel de administración ----------
-  const admin = { filas: [], filtro: { curso: '', estado: '', texto: '' } };
+  const admin = {
+    filas: [], certs: [], filtro: { curso: '', estado: '', texto: '' },
+    filtroCert: { texto: '', estado: '' }, confirmar: null,
+  };
 
-  async function vistaAdmin() {
+  async function vistaAdmin(pestana) {
     if (!requiereSesion()) return;
     if (!estado.perfil?.es_admin) return error(new Error('Esta sección es solo para el responsable de los cursos.'));
     cargando();
-    const [insc, prog, mats] = await Promise.all([API.adminInscripciones(), API.adminProgreso(), API.adminTotalMateriales()]);
+    const [insc, prog, mats, intentos, certs, cursos] = await Promise.all([
+      API.adminInscripciones(), API.adminProgreso(), API.adminTotalMateriales(),
+      API.adminIntentos(), API.adminCertificados(), API.cursos(),
+    ]);
+    const cursoPor = Object.fromEntries(cursos.map((c) => [c.id, c]));
     const totalPorCurso = {};
     mats.forEach((m) => { const k = m.modulos.curso_id; totalPorCurso[k] = (totalPorCurso[k] || 0) + 1; });
     const vistosPor = {};
     prog.forEach((p) => { const k = p.usuario_id + '|' + p.materiales.modulos.curso_id; vistosPor[k] = (vistosPor[k] || 0) + 1; });
-    admin.filas = insc.map((i) => ({
-      ...i,
-      avance: Math.round(((vistosPor[i.usuario_id + '|' + i.curso_id] || 0) / (totalPorCurso[i.curso_id] || 1)) * 100),
-      estadoTxt: i.revocada ? 'Suspendida' : vigente(i) ? 'Vigente' : 'Vencida',
-    }));
-    pintarAdmin();
+    const intPor = {};
+    intentos.forEach((t) => { (intPor[t.usuario_id + '|' + t.curso_id] ||= []).push(t); });
+    const certPor = {};
+    certs.filter((k) => k.estado !== 'anulado').forEach((k) => { certPor[k.usuario_id + '|' + k.curso_id] = k; });
+    admin.filas = insc.map((i) => {
+      const k = i.usuario_id + '|' + i.curso_id;
+      const its = (intPor[k] || []).filter((t) => t.estado !== 'en_curso');
+      const notas = its.map((t) => Number(t.nota)).filter((n) => !isNaN(n));
+      return {
+        ...i,
+        avance: Math.round(((vistosPor[k] || 0) / (totalPorCurso[i.curso_id] || 1)) * 100),
+        estadoTxt: i.revocada ? 'Suspendida' : vigente(i) ? 'Vigente' : 'Vencida',
+        ex: {
+          usados: its.length, max: (cursoPor[i.curso_id]?.examen_intentos || 0) + (i.intentos_extra || 0),
+          mejor: notas.length ? Math.max(...notas) : null, enCurso: (intPor[k] || []).some((t) => t.estado === 'en_curso'),
+          cert: certPor[k] || null,
+        },
+      };
+    });
+    admin.certs = certs;
+    admin.confirmar = null;
+    if (pestana === 'certificados') pintarCertificadosAdmin(); else pintarAdmin();
+  }
+
+  const pestanasAdmin = (activa) => `
+    <nav class="pestanas" aria-label="Secciones del panel">
+      <a href="#/admin" class="${activa === 'insc' ? 'activa' : ''}" ${activa === 'insc' ? 'aria-current="page"' : ''}>Inscripciones</a>
+      <a href="#/admin/certificados" class="${activa === 'cert' ? 'activa' : ''}" ${activa === 'cert' ? 'aria-current="page"' : ''}>Certificados
+        ${admin.certs.filter((k) => k.estado === 'pendiente').length ? `<span class="pestana-contador">${admin.certs.filter((k) => k.estado === 'pendiente').length}</span>` : ''}</a>
+    </nav>`;
+
+  function textoExamen(ex) {
+    if (ex.cert) return ex.cert.estado === 'pendiente' ? `Aprobado · ${formatoNota(ex.mejor)} % · certificado pendiente` : `Aprobado · ${formatoNota(ex.mejor)} %`;
+    if (ex.enCurso) return 'Rindiendo ahora';
+    if (!ex.usados) return 'Sin rendir';
+    return `${ex.usados} de ${ex.max} intentos · mejor ${formatoNota(ex.mejor)} %`;
   }
 
   function filtrarAdmin() {
@@ -549,11 +908,12 @@
     const cuenta = (e) => admin.filas.filter((f) => f.estadoTxt === e).length;
     pintar(`<div class="envoltura bloque">
       <h1 class="titulo-grande">Panel del responsable</h1>
+      ${pestanasAdmin('insc')}
       <dl class="resumen-admin">
         <div><dt>Inscripciones</dt><dd>${admin.filas.length}</dd></div>
         <div><dt>Vigentes</dt><dd>${cuenta('Vigente')}</dd></div>
-        <div><dt>Vencidas</dt><dd>${cuenta('Vencida')}</dd></div>
-        <div><dt>Completaron el curso</dt><dd>${admin.filas.filter((f) => f.avance === 100).length}</dd></div>
+        <div><dt>Completaron el material</dt><dd>${admin.filas.filter((f) => f.avance === 100).length}</dd></div>
+        <div><dt>Aprobaron el examen</dt><dd>${admin.filas.filter((f) => f.ex.cert).length}</dd></div>
       </dl>
       <div class="filtros">
         <label class="campo"><span>Buscar</span><input id="f-texto" type="search" placeholder="Nombre, unidad, email o legajo" value="${esc(admin.filtro.texto)}"></label>
@@ -565,19 +925,20 @@
       </div>
       <div class="tabla-envoltura">
         <table class="tabla">
-          <thead><tr><th>Alumno</th><th>Unidad</th><th>Curso</th><th>Inscripción</th><th>Vence</th><th>Avance</th><th>Estado</th><th><span class="sr">Acciones</span></th></tr></thead>
+          <thead><tr><th>Alumno</th><th>Unidad</th><th>Curso</th><th>Vence</th><th>Avance</th><th>Examen</th><th>Acceso</th><th><span class="sr">Acciones</span></th></tr></thead>
           <tbody>
             ${filas.map((f) => `<tr>
               <td><strong>${esc(f.perfiles.grado)} ${esc(f.perfiles.apellido)}, ${esc(f.perfiles.nombre)}</strong><br><small>${esc(f.perfiles.email)}${f.perfiles.legajo ? ` · Leg. ${esc(f.perfiles.legajo)}` : ''}</small></td>
               <td>${esc(f.perfiles.unidad)}</td>
               <td>${esc(f.cursos.titulo)}</td>
-              <td>${fecha(f.inscripto_en)}</td>
               <td>${fecha(f.vence_en)}</td>
               <td><span class="mini-barra"><span style="width:${f.avance}%"></span></span> ${f.avance}%</td>
+              <td><small class="${f.ex.cert ? 'texto-ok' : ''}">${esc(textoExamen(f.ex))}</small></td>
               <td><span class="chip ${f.estadoTxt === 'Vigente' ? 'chip-ok' : 'chip-vencido'}">${f.estadoTxt}</span></td>
               <td><div class="acciones-fila">
                 <button class="boton-chico" data-extender="${f.id}">+30 días</button>
                 <button class="boton-chico" data-revocar="${f.id}">${f.revocada ? 'Reactivar' : 'Suspender'}</button>
+                ${!f.ex.cert && f.ex.usados >= f.ex.max && f.ex.max > 0 ? `<button class="boton-chico" data-intento="${f.id}">+1 intento</button>` : ''}
               </div></td></tr>`).join('') || '<tr><td colspan="8" class="vacio">No hay inscripciones con esos filtros.</td></tr>'}
           </tbody>
         </table>
@@ -598,6 +959,10 @@
       const f = admin.filas.find((x) => x.id === b.dataset.revocar);
       actualizarFila(f, { revocada: !f.revocada }, f.revocada ? 'Acceso reactivado.' : 'Acceso suspendido.');
     });
+    $main.querySelectorAll('[data-intento]').forEach((b) => b.onclick = () => {
+      const f = admin.filas.find((x) => x.id === b.dataset.intento);
+      actualizarFila(f, { intentos_extra: (f.intentos_extra || 0) + 1 }, 'Se habilitó un intento más.');
+    });
   }
 
   async function actualizarFila(f, cambios, mensaje) {
@@ -605,16 +970,18 @@
       const r = await API.adminActualizarInscripcion(f.id, cambios);
       Object.assign(f, r);
       f.estadoTxt = f.revocada ? 'Suspendida' : vigente(f) ? 'Vigente' : 'Vencida';
+      if ('intentos_extra' in cambios) f.ex.max += 1;
       avisar(mensaje);
       pintarAdmin();
     } catch (e) { avisar(e.message, 'error'); }
   }
 
   function exportarCSV(filas) {
-    const cab = ['Grado', 'Apellido', 'Nombre', 'Legajo', 'Unidad', 'Email', 'Curso', 'Inscripción', 'Vence', 'Avance %', 'Estado'];
+    const cab = ['Grado', 'Apellido', 'Nombre', 'Legajo', 'Unidad', 'Email', 'Curso', 'Inscripción', 'Vence', 'Avance %', 'Examen', 'Certificado', 'Estado'];
     const celda = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
     const lineas = filas.map((f) => [f.perfiles.grado, f.perfiles.apellido, f.perfiles.nombre, f.perfiles.legajo, f.perfiles.unidad,
-      f.perfiles.email, f.cursos.titulo, fecha(f.inscripto_en), fecha(f.vence_en), f.avance, f.estadoTxt].map(celda).join(';'));
+      f.perfiles.email, f.cursos.titulo, fecha(f.inscripto_en), fecha(f.vence_en), f.avance, textoExamen(f.ex),
+      f.ex.cert ? f.ex.cert.codigo : '', f.estadoTxt].map(celda).join(';'));
     const blob = new Blob(['﻿' + [cab.map(celda).join(';'), ...lineas].join('\r\n')], { type: 'text/csv;charset=utf-8' });
     const a = Object.assign(document.createElement('a'), {
       href: URL.createObjectURL(blob),
@@ -624,10 +991,84 @@
     URL.revokeObjectURL(a.href);
   }
 
+  // ---------- Certificados (panel) ----------
+  const ESTADOS_CERT = { pendiente: 'Pendiente', emitido: 'Emitido', anulado: 'Anulado' };
+
+  function pintarCertificadosAdmin() {
+    const { texto, estado: est } = admin.filtroCert;
+    const t = texto.toLowerCase();
+    const lista = admin.certs.filter((k) => (!est || k.estado === est) &&
+      (!t || [k.nombre, k.codigo, k.curso_titulo, k.perfiles?.email, k.perfiles?.unidad].join(' ').toLowerCase().includes(t)));
+    const cuenta = (e) => admin.certs.filter((k) => k.estado === e).length;
+    pintar(`<div class="envoltura bloque">
+      <h1 class="titulo-grande">Panel del responsable</h1>
+      ${pestanasAdmin('cert')}
+      <dl class="resumen-admin resumen-3">
+        <div><dt>Emitidos</dt><dd>${cuenta('emitido')}</dd></div>
+        <div><dt>Pendientes de revisión</dt><dd>${cuenta('pendiente')}</dd></div>
+        <div><dt>Anulados</dt><dd>${cuenta('anulado')}</dd></div>
+      </dl>
+      ${cuenta('pendiente') ? `<p class="aviso-bloque">Los certificados <strong>pendientes</strong> son de alumnos que aprobaron un examen que requiere proyecto final.
+        Cuando recibas y revises su proyecto, tocá <strong>Emitir</strong>.</p>` : ''}
+      <div class="filtros filtros-2">
+        <label class="campo"><span>Buscar</span><input id="fc-texto" type="search" placeholder="Nombre, código, curso, email o unidad" value="${esc(texto)}"></label>
+        <label class="campo"><span>Estado</span><select id="fc-estado"><option value="">Todos</option>
+          ${Object.entries(ESTADOS_CERT).map(([v, l]) => `<option value="${v}" ${est === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      </div>
+      <div class="tabla-envoltura">
+        <table class="tabla">
+          <thead><tr><th>Código</th><th>Otorgado a</th><th>Curso</th><th>Nota</th><th>Emisión</th><th>Estado</th><th><span class="sr">Acciones</span></th></tr></thead>
+          <tbody>
+            ${lista.map((k) => `<tr>
+              <td class="nw"><strong>${esc(k.codigo)}</strong></td>
+              <td>${esc(k.nombre)}<br><small>${esc(k.perfiles?.email || '')}${k.perfiles?.unidad ? ` · ${esc(k.perfiles.unidad)}` : ''}</small></td>
+              <td>${esc(k.curso_titulo)}</td>
+              <td class="nw">${k.nota != null ? formatoNota(k.nota) + ' %' : '—'}</td>
+              <td class="nw">${k.emitido_en ? fecha(k.emitido_en) : '—'}</td>
+              <td><span class="chip ${k.estado === 'emitido' ? 'chip-ok' : k.estado === 'pendiente' ? 'chip-pendiente' : 'chip-vencido'}">${ESTADOS_CERT[k.estado]}</span>
+                ${k.estado === 'anulado' && k.motivo ? `<br><small>${esc(k.motivo)}</small>` : ''}</td>
+              <td><div class="acciones-fila">
+                ${k.estado === 'pendiente' ? `<button class="boton-chico boton-chico-ok" data-emitir="${k.id}">Emitir</button>` : ''}
+                ${k.estado === 'emitido' ? `<button class="boton-chico" data-pdf="${k.id}">PDF</button>
+                  <button class="boton-chico ${admin.confirmar === k.id ? 'boton-chico-peligro' : ''}" data-anular="${k.id}">${admin.confirmar === k.id ? 'Confirmar anulación' : 'Anular'}</button>` : ''}
+                ${k.estado === 'anulado' ? `<button class="boton-chico" data-reactivar="${k.id}">Reactivar</button>` : ''}
+              </div></td></tr>`).join('') || '<tr><td colspan="7" class="vacio">No hay certificados con esos filtros.</td></tr>'}
+          </tbody>
+        </table>
+      </div>
+      <p class="nota">Un certificado anulado sigue apareciendo en la verificación pública, pero como <strong>anulado</strong>.</p>
+    </div>`);
+
+    const re = (k) => (e) => { admin.filtroCert[k] = e.target.value; pintarCertificadosAdmin(); if (k === 'texto') { const i = document.getElementById('fc-texto'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); } };
+    document.getElementById('fc-texto').oninput = re('texto');
+    document.getElementById('fc-estado').onchange = re('estado');
+    const buscar = (id) => admin.certs.find((k) => k.id === id);
+    $main.querySelectorAll('[data-emitir]').forEach((b) => b.onclick = () =>
+      actualizarCert(buscar(b.dataset.emitir), { estado: 'emitido', emitido_en: new Date().toISOString() }, 'Certificado emitido.'));
+    $main.querySelectorAll('[data-anular]').forEach((b) => b.onclick = () => {
+      if (admin.confirmar !== b.dataset.anular) { admin.confirmar = b.dataset.anular; return pintarCertificadosAdmin(); }
+      actualizarCert(buscar(b.dataset.anular), { estado: 'anulado', motivo: 'Anulado por el responsable el ' + fecha(new Date()) }, 'Certificado anulado.');
+    });
+    $main.querySelectorAll('[data-reactivar]').forEach((b) => b.onclick = () =>
+      actualizarCert(buscar(b.dataset.reactivar), { estado: 'emitido', motivo: '' }, 'Certificado reactivado.'));
+    $main.querySelectorAll('[data-pdf]').forEach((b) => b.onclick = () => descargarCertificado(buscar(b.dataset.pdf), b));
+  }
+
+  async function actualizarCert(k, cambios, mensaje) {
+    try {
+      const r = await API.adminActualizarCertificado(k.id, cambios);
+      Object.assign(k, r);
+      admin.confirmar = null;
+      avisar(mensaje);
+      pintarCertificadosAdmin();
+    } catch (e) { avisar(e.message, 'error'); }
+  }
+
   // =================================================================
   //  ROUTER
   // =================================================================
   async function enrutar() {
+    detenerReloj();
     pintarNav();
     if (!API.configurado) return vistaSinConfigurar();
     const [ruta, query] = (location.hash.slice(1) || '/').split('?');
@@ -643,7 +1084,10 @@
         case 'recuperar': return vistaRecuperar();
         case 'nueva-clave': return vistaNuevaClave();
         case 'perfil': return vistaPerfil();
-        case 'admin': return await vistaAdmin();
+        case 'admin': return await vistaAdmin(p[1]);
+        case 'examen': return await vistaExamen(p[1]);
+        case 'certificados': return await vistaCertificados();
+        case 'verificar': return await vistaVerificar(decodeURIComponent(p[1] || ''));
         default: return error(new Error('Esa página no existe.'));
       }
     } catch (e) { error(e); }
