@@ -80,7 +80,6 @@
   function pintarMarca() {
     document.title = M.nombre;
     document.getElementById('marca-nombre').textContent = M.nombre;
-    document.getElementById('marca-iniciales').textContent = M.iniciales;
     document.getElementById('pie-responsable').textContent = M.responsable;
     document.getElementById('pie-titulo').textContent = `${M.titulo} · ${M.contacto}`;
     document.getElementById('pie-aviso').textContent = M.aviso;
@@ -183,7 +182,7 @@
       </section>
 
       <section class="envoltura bloque responsable">
-        <div class="responsable-sello" aria-hidden="true"><span>${esc(M.iniciales)}</span></div>
+        <div class="responsable-sello"><svg class="logo-g" viewBox="0 0 120 120" aria-hidden="true" focusable="false"><path d="M98 36 L76 14 H44 L18 40 V80 L44 106 H76 L100 82 V64 H68" fill="none" stroke="currentColor" stroke-width="13" stroke-linejoin="miter" stroke-linecap="square"/><polygon points="56,45 71,60 56,75 41,60" fill="#F5C400"/></svg></div>
         <div>
           <h2 class="titulo-seccion">Quién dicta los cursos</h2>
           <p class="responsable-nombre">${esc(M.responsable)}</p>

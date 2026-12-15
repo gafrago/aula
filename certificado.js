@@ -57,6 +57,50 @@
     return t;
   }
 
+
+  // G angular (logo V2). x, y = esquina superior izquierda; lado en mm
+  function dibujarG(doc, x, y, lado, color) {
+    const k = lado / 120;
+    const P = [[98, 36], [76, 14], [44, 14], [18, 40], [18, 80], [44, 106], [76, 106], [100, 82], [100, 64], [68, 64]];
+    doc.setDrawColor(...color); doc.setLineWidth(13 * k);
+    doc.setLineJoin('miter'); doc.setLineCap('square');
+    const d = P.slice(1).map((q, i) => [(q[0] - P[i][0]) * k, (q[1] - P[i][1]) * k]);
+    doc.lines(d, x + P[0][0] * k, y + P[0][1] * k, [1, 1], 'S', false);
+    doc.setLineCap('butt');
+    rombo(doc, x + 56 * k, y + 60 * k, 15 * k);
+  }
+
+  function rombo(doc, cx, cy, r) {
+    doc.setFillColor(...AMARILLO);
+    doc.lines([[r, r], [-r, r], [-r, -r], [r, -r]], cx, cy - r, [1, 1], 'F', true);
+  }
+
+  // Sello circular T2: anillo con texto y la G en el centro
+  function dibujarSello(doc, cx, cy, R, f) {
+    doc.setDrawColor(...AZUL);
+    doc.setLineWidth(0.7); doc.circle(cx, cy, R, 'S');
+    doc.setLineWidth(0.35); doc.circle(cx, cy, R * 0.6, 'S');
+    const texto = 'ACADEMIA GAFRAGO · DATOS Y TECNOLOGÍA · ';
+    f('BarlowCondensed', 'bold'); doc.setFontSize(7.6); doc.setTextColor(...AZUL);
+    const rTexto = R * 0.73;                       // línea de base del texto
+    const anchos = [...texto].map((ch) => doc.getTextWidth(ch));
+    const total = anchos.reduce((a, b) => a + b, 0);
+    const escala = (2 * Math.PI * rTexto) / total;  // repartir en toda la vuelta
+    // que "ACADEMIA GAFRAGO" quede centrado arriba
+    const anchoNombre = [...'ACADEMIA GAFRAGO'].reduce((t, ch) => t + doc.getTextWidth(ch), 0);
+    let recorrido = -anchoNombre / 2;
+    [...texto].forEach((ch, i) => {
+      const w = anchos[i];
+      const phi = ((recorrido + w / 2) * escala) / rTexto;       // ángulo desde arriba, sentido horario
+      const px = cx + rTexto * Math.sin(phi), py = cy - rTexto * Math.cos(phi);
+      const x0 = px - (w / 2) * Math.cos(phi), y0 = py - (w / 2) * Math.sin(phi);
+      if (ch.trim()) doc.text(ch, x0, y0, { angle: -phi * 180 / Math.PI });
+      recorrido += w;
+    });
+    const lado = R * 0.9;
+    dibujarG(doc, cx - lado / 2, cy - lado / 2, lado, AZUL);
+  }
+
   /**
    * datos = { codigo, nombre, curso, carga_horaria, nota, emitido_en, con_proyecto }
    */
@@ -81,16 +125,12 @@
     doc.setFillColor(...AMARILLO); doc.rect(14, 0, 2.2, H, 'F');
     doc.setDrawColor(211, 220, 226); doc.setLineWidth(0.4); doc.rect(24, 10, W - 34, H - 20);
 
-    // sello en rombo
-    const cx = 44, cy = 30, r = 11;
-    doc.setDrawColor(...AMARILLO); doc.setLineWidth(1.1);
-    doc.lines([[r, r], [-r, r], [-r, -r], [r, -r]], cx, cy - r, [1, 1], 'S', true);
-    doc.setTextColor(...AZUL); f('BarlowCondensed', 'bold'); doc.setFontSize(13);
-    doc.text(M.iniciales || 'AG', cx, cy + 1.6, { align: 'center' });
+    // logo: G angular con rombo
+    dibujarG(doc, 33, 19, 22, AZUL);
 
     // marca
     f('BarlowCondensed', 'bold'); doc.setFontSize(20); doc.setTextColor(...AZUL);
-    doc.text(M.nombre, 62, 28.5);
+    doc.text(M.nombre, 61, 28.5);
     f('Barlow', 'normal'); doc.setFontSize(10); doc.setTextColor(...GRIS);
     doc.text(M.lema || '', 62, 34.5);
 
@@ -120,6 +160,9 @@
     const detalle = `con una carga horaria de ${datos.carga_horaria} horas${nota}.`;
     doc.text(detalle, centro, 135, { align: 'center', maxWidth: anchoUtil });
     doc.text(`Emitido el ${fechaLarga(datos.emitido_en)}.`, centro, 142, { align: 'center' });
+
+    // sello T2 (entre la firma y el código QR)
+    dibujarSello(doc, centro + 20, 170, 17, f);
 
     // firma
     const fx = 70;

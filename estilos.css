@@ -73,11 +73,8 @@ code { font-size: .92em; background: #E1E8EC; padding: .1em .35em; border-radius
 }
 .marca { display: flex; align-items: center; gap: .7rem; color: #fff; text-decoration: none; }
 .marca:hover { color: #fff; }
-.marca-sello {
-  width: 40px; height: 40px; display: grid; place-items: center;
-  border: 2px solid var(--senal); transform: rotate(45deg); border-radius: 4px;
-}
-.marca-sello span { transform: rotate(-45deg); font: 700 .8rem/1 var(--display); letter-spacing: .04em; color: var(--senal); }
+.marca-logo { width: 42px; height: 42px; color: #fff; flex: none; }
+.marca-logo svg, .responsable-sello svg { width: 100%; height: 100%; display: block; }
 .marca-nombre { font: 600 1.45rem/1 var(--display); }
 .nav { display: flex; align-items: center; gap: .35rem 1.25rem; flex-wrap: wrap; }
 .nav a, .nav-salir {
@@ -182,12 +179,7 @@ code { font-size: .92em; background: #E1E8EC; padding: .1em .35em; border-radius
 
 /* ---------- Responsable ---------- */
 .responsable { display: grid; grid-template-columns: auto 1fr; gap: 2rem; align-items: start; border-top: 1px solid var(--linea); }
-.responsable-sello {
-  width: 96px; height: 96px; display: grid; place-items: center; margin: 14px;
-  background: var(--cielo); color: var(--senal); transform: rotate(45deg); border-radius: 8px;
-  font: 700 1.5rem var(--display);
-}
-.responsable-sello span { transform: rotate(-45deg); }
+.responsable-sello { width: 104px; height: 104px; padding: 18px; background: var(--cielo); color: #fff; border-radius: 18px; box-sizing: border-box; }
 .responsable-nombre { font: 600 1.35rem/1.2 var(--display); margin: 0; }
 .responsable-titulo { color: var(--gris); margin: 0 0 1rem; }
 .responsable p:last-child { max-width: 62ch; }
@@ -469,7 +461,7 @@ code { font-size: .92em; background: #E1E8EC; padding: .1em .35em; border-radius
   .dos-col { grid-template-columns: 1fr; }
   .panel { padding: 1.4rem; }
   .responsable { grid-template-columns: 1fr; }
-  .responsable-sello { width: 72px; height: 72px; font-size: 1.15rem; }
+  .responsable-sello { width: 76px; height: 76px; padding: 13px; border-radius: 14px; }
   .filtros, .filtros.filtros-2 { grid-template-columns: 1fr; }
   .verif-datos { grid-template-columns: 1fr; }
   .ficha-datos { grid-template-columns: 1fr 1fr; }
