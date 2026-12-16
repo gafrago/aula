@@ -141,7 +141,26 @@
       estado.sesion ? API.misInscripciones() : Promise.resolve([]),
     ]);
     const porCurso = Object.fromEntries(insc.map((i) => [i.curso_id, i]));
-    const destacado = cursos[0];
+    const AREAS = C.AREAS || [];
+    const posArea = (a) => (AREAS.indexOf(a) + 1) || 999;
+    cursos.sort((a, b) => posArea(a.area) - posArea(b.area) || (a.orden_catalogo ?? 999) - (b.orden_catalogo ?? 999));
+    const destacado = cursos.find((c) => c.slug === C.DESTACADO) || cursos[0];
+    const grupos = [];
+    cursos.forEach((c) => {
+      const a = c.area || 'Otros cursos';
+      let g = grupos.find((x) => x.area === a);
+      if (!g) grupos.push(g = { area: a, cursos: [] });
+      g.cursos.push(c);
+    });
+    const filaCurso = (c) => `
+          <article class="curso-fila" data-buscar="${esc((c.titulo + ' ' + (c.subtitulo || '')).toLowerCase())}">
+            <div>
+              <h3><a href="#/curso/${esc(c.slug)}">${esc(c.titulo)}</a></h3>
+              <p>${esc(c.subtitulo)}</p>
+              <p class="curso-meta">${esc(c.nivel || '')}${c.nivel ? ' · ' : ''}${c.modulos.length} módulos, ${c.carga_horaria} h, acceso por ${c.duracion_dias} días</p>
+            </div>
+            ${estadoChip(porCurso[c.id])}
+          </article>`;
 
     pintar(`${avisoCuenta()}
       <section class="portada">
@@ -169,15 +188,20 @@
 
       <section class="envoltura bloque">
         <h2 class="titulo-seccion">Cursos disponibles</h2>
-        ${cursos.length ? `<div class="lista-cursos">${cursos.map((c) => `
-          <article class="curso-fila">
-            <div>
-              <h3><a href="#/curso/${esc(c.slug)}">${esc(c.titulo)}</a></h3>
-              <p>${esc(c.subtitulo)}</p>
-              <p class="curso-meta">${c.modulos.length} módulos, ${c.carga_horaria} h, acceso por ${c.duracion_dias} días</p>
-            </div>
-            ${estadoChip(porCurso[c.id])}
-          </article>`).join('')}</div>`
+        ${cursos.length ? `
+        <div class="catalogo-filtros">
+          <div class="catalogo-areas" role="group" aria-label="Filtrar por área">
+            <button type="button" class="filtro-area activo" data-area="">Todos <span>${cursos.length}</span></button>
+            ${grupos.length > 1 ? grupos.map((g) => `<button type="button" class="filtro-area" data-area="${esc(g.area)}">${esc(g.area)} <span>${g.cursos.length}</span></button>`).join('') : ''}
+          </div>
+          <input type="search" class="catalogo-buscar" placeholder="Buscar un curso…" aria-label="Buscar un curso">
+        </div>
+        ${grupos.map((g) => `
+        <div class="catalogo-grupo" data-area="${esc(g.area)}">
+          ${grupos.length > 1 ? `<h3 class="area-titulo">${esc(g.area)}</h3>` : ''}
+          <div class="lista-cursos">${g.cursos.map(filaCurso).join('')}</div>
+        </div>`).join('')}
+        <p class="catalogo-vacio" hidden>No hay cursos que coincidan con la búsqueda.</p>`
         : '<p>Todavía no hay cursos publicados.</p>'}
       </section>
 
@@ -190,6 +214,35 @@
           <p>${esc(M.presentacion)}</p>
         </div>
       </section>`);
+    activarCatalogo();
+  }
+
+  function activarCatalogo() {
+    const botones = [...document.querySelectorAll('.filtro-area')];
+    const buscador = document.querySelector('.catalogo-buscar');
+    if (!buscador) return;
+    let area = '';
+    const filtrar = () => {
+      const q = buscador.value.trim().toLowerCase();
+      let visibles = 0;
+      document.querySelectorAll('.catalogo-grupo').forEach((g) => {
+        let enGrupo = 0;
+        g.querySelectorAll('.curso-fila').forEach((f) => {
+          const ok = (!area || g.dataset.area === area) && (!q || f.dataset.buscar.includes(q));
+          f.hidden = !ok;
+          if (ok) enGrupo++;
+        });
+        g.hidden = enGrupo === 0;
+        visibles += enGrupo;
+      });
+      document.querySelector('.catalogo-vacio').hidden = visibles > 0;
+    };
+    botones.forEach((b) => b.addEventListener('click', () => {
+      area = b.dataset.area;
+      botones.forEach((x) => x.classList.toggle('activo', x === b));
+      filtrar();
+    }));
+    buscador.addEventListener('input', filtrar);
   }
 
   function estadoChip(i) {

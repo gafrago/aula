@@ -14,7 +14,7 @@ CONFIG.MARCA = {
   titulo: 'Licenciado en Sistemas Aéreos y Aeroespaciales',
   presentacion:
     'Diseño y dicto cursos prácticos para que el personal pueda trabajar mejor con datos, ' +
-    'tecnología y herramientas digitales en su día a día. Cada curso está pensado para ' +
+    'tecnología, comunicación y conducción en su día a día. Cada curso está pensado para ' +
     'aplicarse en la unidad desde la primera clase.',
   contacto: 'gafrago@gmail.com',
   aviso: 'Iniciativa personal de capacitación. No es un sitio oficial de la Fuerza Aérea Argentina.',
@@ -34,3 +34,17 @@ CONFIG.GRADOS = [
   'Suboficial Principal', 'Suboficial Mayor', 'Alférez', 'Teniente', 'Primer Teniente',
   'Capitán', 'Mayor', 'Vicecomodoro', 'Comodoro', 'Brigadier', 'Personal Civil',
 ];
+
+// Áreas del catálogo, en el orden en que se muestran en la página de inicio.
+// El área de cada curso se carga en la base de datos (columna "area" de cursos).
+CONFIG.AREAS = [
+  'Computación y seguridad',
+  'Ofimática',
+  'Datos e informes',
+  'Inteligencia artificial',
+  'Comunicación escrita',
+  'Conducción y gestión',
+];
+
+// Curso que aparece destacado arriba de todo en la página de inicio (su "slug").
+CONFIG.DESTACADO = 'excel';
