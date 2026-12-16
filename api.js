@@ -101,7 +101,7 @@
     },
     async misCertificados() {
       return ok(await sb.from('certificados')
-        .select('*, cursos(slug, requiere_proyecto)')
+        .select('*, cursos(slug, requiere_proyecto, modulos(orden, titulo))')
         .neq('estado', 'anulado')
         .order('creado_en', { ascending: false }));
     },
@@ -137,12 +137,12 @@
     },
     async adminCertificados() {
       return ok(await sb.from('certificados')
-        .select('*, cursos(slug, requiere_proyecto), perfiles(email, unidad)')
+        .select('*, cursos(slug, requiere_proyecto, modulos(orden, titulo)), perfiles(email, unidad)')
         .order('creado_en', { ascending: false }));
     },
     async adminActualizarCertificado(id, cambios) {
       return ok(await sb.from('certificados').update(cambios).eq('id', id)
-        .select('*, cursos(slug, requiere_proyecto), perfiles(email, unidad)').single());
+        .select('*, cursos(slug, requiere_proyecto, modulos(orden, titulo)), perfiles(email, unidad)').single());
     },
     async adminInscripciones() {
       return ok(await sb.from('inscripciones')

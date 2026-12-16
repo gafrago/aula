@@ -653,6 +653,7 @@
       await Certificado.descargar({
         codigo: k.codigo, nombre: k.nombre, curso: k.curso_titulo, carga_horaria: k.carga_horaria,
         nota: k.nota, emitido_en: k.emitido_en, con_proyecto: !!(k.cursos && k.cursos.requiere_proyecto),
+        modulos: ((k.cursos && k.cursos.modulos) || []).slice().sort((a, b) => a.orden - b.orden),
       });
     } catch (e) { avisar('No se pudo generar el PDF: ' + e.message, 'error'); }
     finally { boton.disabled = false; boton.textContent = txt; }
