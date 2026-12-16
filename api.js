@@ -79,7 +79,7 @@
         .eq('modulos.curso_id', cursoId));
     },
     async progreso(usuarioId) {
-      return ok(await sb.from('progreso').select('material_id').eq('usuario_id', usuarioId));
+      return ok(await sb.from('progreso').select('material_id, completado_en').eq('usuario_id', usuarioId));
     },
     async marcar(usuarioId, materialId, visto) {
       if (visto) return ok(await sb.from('progreso').upsert(

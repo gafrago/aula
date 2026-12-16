@@ -136,15 +136,18 @@
   // ---------- Inicio ----------
   async function vistaInicio() {
     cargando();
-    const [cursos, insc] = await Promise.all([
+    const uid = estado.sesion?.user?.id;
+    const esAdmin = !!estado.perfil?.es_admin;
+    const [cursos, insc, prog, pend] = await Promise.all([
       API.cursos(),
-      estado.sesion ? API.misInscripciones() : Promise.resolve([]),
+      uid ? API.misInscripciones() : Promise.resolve([]),
+      uid && !esAdmin ? API.progreso(uid).catch(() => []) : Promise.resolve([]),
+      esAdmin ? API.adminPendientes().catch(() => null) : Promise.resolve(null),
     ]);
     const porCurso = Object.fromEntries(insc.map((i) => [i.curso_id, i]));
     const AREAS = C.AREAS || [];
     const posArea = (a) => (AREAS.indexOf(a) + 1) || 999;
     cursos.sort((a, b) => posArea(a.area) - posArea(b.area) || (a.orden_catalogo ?? 999) - (b.orden_catalogo ?? 999));
-    const destacado = cursos.find((c) => c.slug === C.DESTACADO) || cursos[0];
     const grupos = [];
     cursos.forEach((c) => {
       const a = c.area || 'Otros cursos';
@@ -162,31 +165,110 @@
             ${estadoChip(porCurso[c.id])}
           </article>`;
 
-    pintar(`${avisoCuenta()}
+    // ¿El alumno tiene cursos en marcha? Se calcula su avance en cada uno.
+    const vistos = new Map(prog.map((p) => [p.material_id, p.completado_en]));
+    const enMarcha = [];
+    if (uid && !esAdmin) {
+      const activos = cursos.filter((c) => vigente(porCurso[c.id]));
+      const mats = await Promise.all(activos.map((c) => API.materiales(c.id).catch(() => [])));
+      activos.forEach((c, k) => {
+        const lista = mats[k].slice().sort((x, y) => x.modulos.orden - y.modulos.orden || x.orden - y.orden);
+        const hechos = lista.filter((m) => vistos.has(m.id));
+        const ultimo = hechos.reduce((t, m) => (vistos.get(m.id) > t ? vistos.get(m.id) : t), '');
+        const completos = new Set(c.modulos.filter((mo) => {
+          const delMod = lista.filter((m) => m.modulos.id === mo.id);
+          return delMod.length && delMod.every((m) => vistos.has(m.id));
+        }).map((mo) => mo.id));
+        enMarcha.push({ c, i: porCurso[c.id], total: lista.length, hechos: hechos.length,
+          siguiente: lista.find((m) => !vistos.has(m.id)), ultimo, completos });
+      });
+      // primero el que tocó más recientemente; si no empezó ninguno, el que vence antes
+      enMarcha.sort((x, y) => (y.ultimo || '').localeCompare(x.ultimo || '') || new Date(x.i.vence_en) - new Date(y.i.vence_en));
+    }
+
+    const pct = (e) => (e.total ? Math.round((e.hechos / e.total) * 100) : 0);
+    let portada;
+    if (enMarcha.length) {
+      const e = enMarcha[0];
+      const listo = e.total && !e.siguiente;
+      const destino = listo ? `#/examen/${esc(e.c.slug)}` : `#/aula/${esc(e.c.slug)}${e.siguiente ? '/' + e.siguiente.id : ''}`;
+      portada = `
+      <section class="portada">
+        <div class="portada-interior">
+          <div class="portada-texto">
+            <p class="portada-lema">${e.hechos ? 'Continuá donde quedaste' : 'Tu curso te espera'}</p>
+            <h1 class="portada-titulo portada-titulo-curso">${esc(e.c.titulo)}</h1>
+            <div class="avance" role="img" aria-label="Avance ${pct(e)} %">
+              <div class="avance-barra"><span style="width:${pct(e)}%"></span></div>
+              <span class="avance-texto">${pct(e)} % · ${e.hechos} de ${e.total} materiales</span>
+            </div>
+            <dl class="datos-curso">
+              <div><dt>${listo ? 'Material' : 'Sigue'}</dt><dd>${listo ? 'Completo' : esc(e.siguiente ? e.siguiente.titulo : 'Primer material')}</dd></div>
+              <div><dt>Acceso</dt><dd>${diasRestantes(e.i.vence_en)} días</dd></div>
+            </dl>
+            <div class="acciones">
+              <a class="boton boton-senal" href="${destino}">${listo ? 'Ir al examen final' : e.hechos ? 'Continuar' : 'Empezar el curso'}</a>
+              <a class="boton boton-claro" href="#/mis-cursos">Mis cursos</a>
+            </div>
+            ${enMarcha.length > 1 ? `<div class="otros-en-marcha"><p>También estás cursando:</p>
+              ${enMarcha.slice(1, 4).map((o) => `<a href="#/aula/${esc(o.c.slug)}">${esc(o.c.titulo)} <span>${pct(o)} %</span></a>`).join('')}</div>` : ''}
+          </div>
+          <div class="portada-ruta" aria-label="Programa del curso">
+            ${ruta(e.c.modulos, { compacta: true, completos: e.completos, actual: e.siguiente?.modulos.id }).replace('class="ruta ', 'class="ruta con-avance ')}
+          </div>
+        </div>
+      </section>`;
+    } else {
+      const horas = cursos.reduce((t, c) => t + (+c.carga_horaria || 0), 0);
+      const sugeridos = (C.EMPEZAR || []).map((x) => ({ ...x, c: cursos.find((c) => c.slug === x.curso) })).filter((x) => x.c);
+      portada = `
       <section class="portada">
         <div class="portada-interior">
           <div class="portada-texto">
             <p class="portada-lema">${esc(M.lema)}</p>
-            <h1 class="portada-titulo">${destacado ? esc(destacado.titulo) : esc(M.nombre)}</h1>
-            ${destacado ? `<p class="portada-sub">${esc(destacado.subtitulo)}</p>
+            <h1 class="portada-titulo">${esc(M.nombre)}</h1>
+            <p class="portada-sub">${cursos.length} cursos prácticos y gratuitos para trabajar mejor en la unidad.</p>
             <dl class="datos-curso">
-              <div><dt>Nivel</dt><dd>${esc(destacado.nivel)}</dd></div>
-              <div><dt>Carga horaria</dt><dd>${destacado.carga_horaria} h</dd></div>
-              <div><dt>Acceso</dt><dd>${destacado.duracion_dias} días</dd></div>
+              <div><dt>Cursos</dt><dd>${cursos.length}</dd></div>
+              <div><dt>Áreas</dt><dd>${grupos.length}</dd></div>
+              <div><dt>Horas de formación</dt><dd>${horas}</dd></div>
               <div><dt>Costo</dt><dd>Sin costo</dd></div>
             </dl>
             <div class="acciones">
-              ${botonCurso(destacado, porCurso[destacado.id])}
-              <a class="boton boton-claro" href="#/curso/${esc(destacado.slug)}">Ver el programa</a>
-            </div>` : ''}
+              <button type="button" class="boton boton-senal" id="ir-catalogo">Ver los cursos</button>
+              ${!estado.sesion ? '<a class="boton boton-claro" href="#/registro">Crear mi cuenta</a>' : ''}
+            </div>
           </div>
-          ${destacado ? `<div class="portada-ruta" aria-label="Programa del curso">
-            ${ruta(destacado.modulos, { compacta: true })}
+          ${sugeridos.length ? `<div class="portada-ruta empezar" aria-label="Por dónde empezar">
+            <h2 class="empezar-titulo">¿Por dónde empezar?</h2>
+            <ol class="empezar-lista">${sugeridos.map((x) => `
+              <li><span class="empezar-si">${esc(x.si)}</span>
+                <a href="#/curso/${esc(x.c.slug)}">${esc(x.c.titulo)}</a></li>`).join('')}
+            </ol>
           </div>` : ''}
         </div>
-      </section>
+      </section>`;
+    }
 
-      <section class="envoltura bloque">
+    const nPend = pend ? (pend.cuentas || 0) + (pend.inscripciones || 0) : 0;
+    const avisoAdmin = esAdmin ? `
+      <div class="envoltura"><div class="aviso-admin ${nPend ? 'hay' : ''}">
+        ${nPend ? `<strong>${nPend} solicitud${nPend === 1 ? '' : 'es'} pendiente${nPend === 1 ? '' : 's'}</strong>
+          (${pend.cuentas || 0} de cuenta y ${pend.inscripciones || 0} de inscripción).`
+        : 'No hay solicitudes pendientes.'}
+        <a class="boton boton-chico" href="#/admin">Ir al Panel</a>
+      </div></div>` : '';
+    const dest = C.DESTACADO && cursos.find((c) => c.slug === C.DESTACADO);
+    const franja = dest ? `
+      <div class="envoltura"><div class="destacado-franja">
+        <span class="destacado-etiqueta">Curso destacado</span>
+        <div><a href="#/curso/${esc(dest.slug)}">${esc(dest.titulo)}</a><p>${esc(dest.subtitulo || '')}</p></div>
+        ${botonCurso(dest, porCurso[dest.id])}
+      </div></div>` : '';
+
+    pintar(`${avisoCuenta()}${portada}${avisoAdmin}${franja}
+
+      <section class="envoltura bloque" id="catalogo">
         <h2 class="titulo-seccion">Cursos disponibles</h2>
         ${cursos.length ? `
         <div class="catalogo-filtros">
@@ -215,6 +297,8 @@
         </div>
       </section>`);
     activarCatalogo();
+    document.getElementById('ir-catalogo')?.addEventListener('click', () =>
+      document.getElementById('catalogo').scrollIntoView({ behavior: 'smooth' }));
   }
 
   function activarCatalogo() {

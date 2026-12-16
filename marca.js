@@ -46,5 +46,15 @@ CONFIG.AREAS = [
   'Conducción y gestión',
 ];
 
-// Curso que aparece destacado arriba de todo en la página de inicio (su "slug").
-CONFIG.DESTACADO = 'excel';
+// Sugerencias "¿Por dónde empezar?" de la portada (para visitantes y alumnos
+// sin cursos en marcha). "curso" es el nombre corto (slug) del curso.
+CONFIG.EMPEZAR = [
+  { si: 'Si casi no usás la computadora', curso: 'windows' },
+  { si: 'Si ya usás la PC todos los días', curso: 'excel' },
+  { si: 'Si querés aprovechar la inteligencia artificial', curso: 'ia' },
+  { si: 'Si tenés personal a cargo', curso: 'liderazgo' },
+];
+
+// Curso destacado (opcional): si escribís acá el nombre corto de un curso,
+// aparece una franja "Curso destacado" debajo de la portada. Vacío = sin franja.
+CONFIG.DESTACADO = '';
