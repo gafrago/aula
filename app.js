@@ -338,6 +338,7 @@
   }
 
   function botonCurso(c, i) {
+    if (estado.perfil?.es_admin) return `<a class="boton" href="#/aula/${esc(c.slug)}">Revisar el curso</a>`;
     if (vigente(i)) return `<a class="boton boton-senal" href="#/aula/${esc(c.slug)}">Continuar el curso</a>`;
     if (i) return `<a class="boton" href="#/curso/${esc(c.slug)}">Ver estado de mi solicitud</a>`;
     return `<a class="boton boton-senal" href="#/curso/${esc(c.slug)}?inscribir">Solicitar inscripción</a>`;
@@ -352,7 +353,12 @@
     if (estado.sesion) insc = (await API.misInscripciones()).find((i) => i.curso_id === c.id) || null;
 
     let accion;
-    if (vigente(insc)) {
+    if (estado.perfil?.es_admin) {
+      accion = `<a class="boton boton-senal" href="#/aula/${esc(c.slug)}">Revisar el aula</a>
+        ${c.examen_preguntas ? `<a class="boton" href="#/admin/preguntas/${esc(c.slug)}">Ver las preguntas del examen</a>` : ''}
+        <p class="nota">Como responsable podés recorrer todo el material sin inscribirte. Lo que marques como visto
+        queda a tu nombre y no se cuenta en el seguimiento de alumnos.</p>`;
+    } else if (vigente(insc)) {
       accion = `<a class="boton boton-senal" href="#/aula/${esc(c.slug)}">Entrar al aula</a>
         <p class="nota">Tu acceso vence el <strong>${fecha(insc.vence_en)}</strong>.</p>`;
     } else if (insc && estadoInsc(insc) === 'pendiente') {
@@ -474,7 +480,10 @@
       .filter((mo) => { const de = mats.filter((m) => m.modulo_id === mo.id); return de.length && de.every((m) => vistos.has(m.id)); })
       .map((mo) => mo.id));
 
+    const modoResp = !!estado.perfil?.es_admin && !vigente(insc);
     pintar(`
+      ${modoResp ? `<div class="aviso-responsable">Modo responsable: estás revisando el curso sin inscripción.
+        <a href="#/admin/preguntas/${esc(slug)}">Ver las preguntas del examen</a></div>` : ''}
       <div class="aula">
         <aside class="aula-indice" aria-label="Contenido del curso">
           <p class="volver"><a href="#/curso/${esc(slug)}">${esc(c.titulo)}</a></p>
@@ -499,7 +508,7 @@
               <li class="wp wp-examen ${r.clase}">
                 <span class="wp-marca" aria-hidden="true"></span>
                 <span class="wp-num">Final</span>
-                <a class="wp-titulo" href="#/examen/${esc(slug)}">Examen y certificado</a>
+                <a class="wp-titulo" href="${modoResp ? '#/admin/preguntas/' : '#/examen/'}${esc(slug)}">${modoResp ? 'Preguntas del examen' : 'Examen y certificado'}</a>
                 <span class="wp-resumen">${esc(r.texto)}</span>
               </li>`; })() : ''}
           </ol>
@@ -518,7 +527,7 @@
             <div class="aula-nav">
               ${ant ? `<a class="boton boton-claro" href="#/aula/${esc(slug)}/${ant.id}">Anterior</a>` : ''}
               ${sig ? `<a class="boton boton-senal" href="#/aula/${esc(slug)}/${sig.id}" id="btn-sig">Siguiente</a>`
-                : c.examen_preguntas ? `<a class="boton boton-senal" href="#/examen/${esc(slug)}" id="btn-sig">Ir al examen final</a>` : ''}
+                : c.examen_preguntas ? `<a class="boton boton-senal" href="${modoResp ? '#/admin/preguntas/' : '#/examen/'}${esc(slug)}" id="btn-sig">${modoResp ? 'Ver las preguntas del examen' : 'Ir al examen final'}</a>` : ''}
             </div>
           </div>
         </article>
@@ -1034,10 +1043,31 @@
   }
   const chipEstado = (t) => `<span class="chip ${t === 'Vigente' ? 'chip-ok' : t === 'Pendiente' ? 'chip-pendiente' : 'chip-vencido'}">${t}</span>`;
 
+  async function vistaPreguntas(slug) {
+    cargando();
+    const c = await API.curso(slug);
+    if (!c) return error(new Error('No encontramos ese curso.'));
+    const pregs = await API.adminPreguntas(c.id);
+    pintar(`<div class="envoltura bloque angosta">
+      <p class="volver"><a href="#/curso/${esc(slug)}">${esc(c.titulo)}</a></p>
+      <h1 class="titulo-seccion">Preguntas del examen</h1>
+      <p class="nota">Banco de ${pregs.length} preguntas. En cada intento el sistema sortea ${c.examen_preguntas || 0}
+        y mezcla las opciones. Duración ${c.examen_minutos || 0} min, nota mínima ${c.examen_nota_minima || 0} %,
+        ${c.examen_intentos || 0} intentos${c.requiere_proyecto ? ', con proyecto final' : ''}. La respuesta correcta está marcada.</p>
+      <ol class="banco-preguntas">${pregs.map((p) => `
+        <li><p class="banco-enunciado">${esc(p.enunciado)}</p>
+          <ul>${p.opciones.map((o, k) => `<li class="${k === p.correcta ? 'correcta' : ''}">${esc(o)}${k === p.correcta ? ' <span class="chip chip-ok">Correcta</span>' : ''}</li>`).join('')}</ul>
+        </li>`).join('')}
+      </ol>
+      <p class="nota">Para cambiar preguntas: Supabase → Table Editor → tabla <strong>preguntas</strong> (la correcta es la posición indicada en «correcta», empezando en 0).</p>
+    </div>`);
+  }
+
   async function vistaAdmin(seccion, id) {
     if (!requiereSesion()) return;
     if (!estado.perfil?.es_admin) return error(new Error('Esta sección es solo para el responsable de los cursos.'));
     if (seccion === 'alumno') return vistaFicha(id);
+    if (seccion === 'preguntas') return vistaPreguntas(id);
     cargando();
     const [insc, prog, mats, intentos, certs, cursos, perfiles] = await Promise.all([
       API.adminInscripciones(), API.adminProgreso(), API.adminTotalMateriales(),

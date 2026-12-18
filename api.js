@@ -120,6 +120,10 @@
     async adminPerfiles() {
       return ok(await sb.from('perfiles').select('*').order('creado_en', { ascending: false }));
     },
+    // Preguntas del examen de un curso, con la respuesta correcta (solo el responsable)
+    async adminPreguntas(cursoId) {
+      return sb.from('preguntas').select('id, enunciado, opciones, correcta').eq('curso_id', cursoId).order('id').then(ok);
+    },
     // Todo lo de un alumno, para su ficha
     async adminAlumno(id) {
       const [perfil, insc, prog, ints, certs] = await Promise.all([
