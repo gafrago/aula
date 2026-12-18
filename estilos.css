@@ -526,3 +526,19 @@ code { font-size: .92em; background: #E1E8EC; padding: .1em .35em; border-radius
 .banco-enunciado { font-weight: 600; margin: 0 0 .4rem; }
 .banco-preguntas ul { margin: 0; padding-left: 1.1rem; color: var(--gris); }
 .banco-preguntas li.correcta { color: var(--tinta); font-weight: 500; }
+
+/* Invitación a instalar la app */
+.instalar-app { position: fixed; left: .75rem; right: .75rem; bottom: .75rem; z-index: 50; display: flex; gap: .8rem; align-items: flex-start;
+  background: #fff; color: var(--tinta); padding: .9rem 2.6rem .9rem .9rem; border-radius: 12px; border-top: 4px solid var(--senal); box-shadow: 0 10px 30px rgba(15,43,64,.45);
+  max-width: 30rem; margin: 0 auto; animation: instalar-sube .35s ease-out; }
+.instalar-app img { border-radius: 10px; flex: none; }
+.instalar-texto { display: grid; gap: .25rem; font-size: .95rem; line-height: 1.35; }
+.instalar-texto strong { font: 600 1.1rem/1.2 var(--display); }
+.instalar-texto strong { color: var(--cielo); }
+.instalar-texto span { color: var(--gris); }
+.instalar-texto b { color: var(--tinta); }
+.instalar-boton { justify-self: start; margin-top: .35rem; padding: .5rem 1.1rem; }
+.instalar-cerrar { position: absolute; top: .35rem; right: .45rem; background: none; border: 0; color: var(--gris); font-size: 1.6rem; line-height: 1; padding: .2rem .45rem; cursor: pointer; }
+.ico-compartir { width: 1em; height: 1.2em; vertical-align: -.2em; }
+@keyframes instalar-sube { from { transform: translateY(120%); } to { transform: none; } }
+@media (prefers-reduced-motion: reduce) { .instalar-app { animation: none; } }
