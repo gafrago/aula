@@ -42,8 +42,11 @@ CONFIG.AREAS = [
   'Ofimática',
   'Datos e informes',
   'Inteligencia artificial',
+  'Organización y procesos',
   'Comunicación escrita',
   'Conducción y gestión',
+  'Seguridad operacional y defensa',
+  'Idiomas',
 ];
 
 // Sugerencias "¿Por dónde empezar?" de la portada (para visitantes y alumnos
