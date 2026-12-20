@@ -81,6 +81,12 @@
     try { localStorage.setItem('marcas-pendientes', JSON.stringify(l)); } catch (_) {}
   };
 
+  // Notas personales escritas sin conexión: { usuario|material: texto }
+  const notasPendientes = () => { try { return JSON.parse(localStorage.getItem('notas-pendientes') || '{}'); } catch (_) { return {}; } };
+  const guardarNotasPendientes = (o) => { try { localStorage.setItem('notas-pendientes', JSON.stringify(o)); } catch (_) {} };
+  const nombreSeguro = (n) => String(n || 'archivo').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^\w.-]+/g, '_').replace(/_+/g, '_').slice(-80);
+
   window.API = {
     configurado,
 
@@ -109,7 +115,7 @@
       }));
     },
     async ingresar(email, clave) { return ok(await sb.auth.signInWithPassword({ email, password: clave })); },
-    async salir() { await idb.borrarTodo(); try { localStorage.removeItem('marcas-pendientes'); } catch (_) {} await sb.auth.signOut(); },
+    async salir() { await idb.borrarTodo(); try { localStorage.removeItem('marcas-pendientes'); localStorage.removeItem('notas-pendientes'); } catch (_) {} await sb.auth.signOut(); },
     async recuperar(email) { return ok(await sb.auth.resetPasswordForEmail(email, { redirectTo: volver() })); },
     async cambiarClave(clave) { return ok(await sb.auth.updateUser({ password: clave })); },
 
@@ -174,7 +180,8 @@
     // Envía las marcas de "visto" hechas sin conexión. Devuelve cuántas se enviaron.
     async sincronizar() {
       const pend = marcasPendientes();
-      if (!pend.length || !navigator.onLine) return 0;
+      if (!navigator.onLine) return 0;
+      if (!pend.length) return window.API.sincronizarNotas();
       let n = 0;
       for (const p of pend) {
         try {
@@ -185,6 +192,7 @@
       }
       const resto = marcasPendientes().slice(n);
       try { localStorage.setItem('marcas-pendientes', JSON.stringify(resto)); } catch (_) {}
+      n += await window.API.sincronizarNotas();
       if (n) marcarRed(false);
       return n;
     },
@@ -253,6 +261,111 @@
 
     async registrarAcceso() { return ok(await sb.rpc('registrar_acceso')); },
 
+    // ---------- Fase 5: entregas del proyecto ----------
+    async rubrica(cursoId) { return conCopia('rubrica:' + cursoId, async () => ok(await sb.rpc('rubrica_curso', { p_curso: cursoId }))); },
+    async misEntregas(cursoId) {
+      return conCopia('entregas:' + cursoId, async () => ok(await sb.from('entregas').select('*')
+        .eq('curso_id', cursoId).eq('usuario_id', usuarioActual).order('version')));
+    },
+    async misEntregasTodas() {
+      return conCopia('entregas', async () => ok(await sb.from('entregas').select('curso_id, estado, version, corregida_en')
+        .eq('usuario_id', usuarioActual)));
+    },
+    async subirEntrega(slug, archivo) {
+      if (archivo.size > 10 * 1024 * 1024) throw new Error('El archivo pesa más de 10 MB. Comprimilo o compartilo con un enlace (OneDrive o Drive).');
+      const ruta = `${usuarioActual}/${slug}/${Date.now()}-${nombreSeguro(archivo.name)}`;
+      ok(await sb.storage.from('entregas').upload(ruta, archivo, { upsert: false, contentType: archivo.type || 'application/octet-stream' }));
+      return ruta;
+    },
+    async entregarProyecto(cursoId, d) {
+      return ok(await sb.rpc('entregar_proyecto', { p_curso: cursoId, p_archivo: d.archivo || null, p_nombre: d.nombre || '',
+        p_tamano: d.tamano || null, p_enlace: d.enlace || null, p_comentario: d.comentario || '' }));
+    },
+    async urlEntrega(ruta) {
+      const d = ok(await sb.storage.from('entregas').createSignedUrl(ruta, 300, { download: true }));
+      return d.signedUrl;
+    },
+    async adminEntregas() {
+      return ok(await sb.from('entregas').select('*, cursos(slug, titulo, rubrica), perfiles(nombre, apellido, grado, unidad, email)')
+        .order('creado_en', { ascending: false }));
+    },
+    async corregirEntrega(id, puntajes, devolucion, aprobar) {
+      return ok(await sb.rpc('corregir_entrega', { p_entrega: id, p_puntajes: puntajes, p_devolucion: devolucion, p_aprobar: aprobar }));
+    },
+
+    // ---------- Fase 5: impacto a los 60 días ----------
+    async misImpactos() {
+      return conCopia('impacto', async () => ok(await sb.from('impacto').select('*, cursos(slug, titulo)').eq('usuario_id', usuarioActual)));
+    },
+    async responderImpacto(cursoId, aplico, mejora, ejemplo) {
+      return ok(await sb.rpc('responder_impacto', { p_curso: cursoId, p_aplico: aplico, p_mejora: mejora, p_ejemplo: ejemplo }));
+    },
+    async adminImpacto() { return ok(await sb.rpc('admin_impacto')); },
+
+    // ---------- Fase 5: informe, copia y ajustes ----------
+    async adminInforme(desde, hasta) { return ok(await sb.rpc('admin_informe', { p_desde: desde, p_hasta: hasta })); },
+    async adminCopia() { return ok(await sb.rpc('admin_copia')); },
+    async ajuste(clave) {
+      const r = ok(await sb.from('ajustes').select('valor').eq('clave', clave).maybeSingle());
+      return r ? r.valor : null;
+    },
+    async guardarAjuste(clave, valor) {
+      return ok(await sb.from('ajustes').upsert({ clave, valor, actualizado: new Date().toISOString() }));
+    },
+
+    // ---------- Fase 5: constancia semanal ----------
+    async miConstancia() { return conCopia('constancia', async () => ok(await sb.rpc('mi_constancia'))); },
+    async fijarMeta(dias) { return ok(await sb.rpc('fijar_meta', { p_dias: dias })); },
+    async tomarSemanaLibre() { return ok(await sb.rpc('tomar_semana_libre')); },
+
+    // ---------- Fase 5: notas personales ----------
+    async misNotas() {
+      const pend = notasPendientes();
+      let lista;
+      try { lista = await conCopia('notas', async () => ok(await sb.from('notas').select('material_id, texto, actualizada'))); }
+      catch (e) { if (!sinRed(e) && !/Sin conexión/.test(e.message)) throw e; lista = []; }
+      const extra = Object.entries(pend).filter(([k]) => k.startsWith(usuarioActual + '|'));
+      if (!extra.length) return lista;
+      const por = Object.fromEntries(lista.map((n) => [n.material_id, n]));
+      extra.forEach(([k, texto]) => { const m = k.split('|')[1]; por[m] = { material_id: m, texto, actualizada: null, pendiente: true }; });
+      return Object.values(por).filter((n) => n.texto.trim());
+    },
+    // Devuelve 'guardada' o 'pendiente' (sin conexión: se envía al volver internet)
+    async guardarNota(materialId, texto) {
+      const k = usuarioActual + '|' + materialId;
+      try {
+        ok(await sb.rpc('guardar_nota', { p_material: materialId, p_texto: texto }));
+        const p = notasPendientes(); if (k in p) { delete p[k]; guardarNotasPendientes(p); }
+        marcarRed(false);
+        return 'guardada';
+      } catch (e) {
+        if (!sinRed(e)) throw e;
+        const p = notasPendientes(); p[k] = texto; guardarNotasPendientes(p);
+        marcarRed(true);
+        return 'pendiente';
+      }
+    },
+    async sincronizarNotas() {
+      const p = notasPendientes(); let n = 0;
+      for (const [k, texto] of Object.entries(p)) {
+        const [u, m] = k.split('|');
+        if (u !== usuarioActual) continue;
+        try { ok(await sb.rpc('guardar_nota', { p_material: m, p_texto: texto })); delete p[k]; n++; }
+        catch (e) { if (sinRed(e)) break; delete p[k]; }
+      }
+      guardarNotasPendientes(p);
+      return n;
+    },
+
+    // ---------- Fase 5: editor de preguntas ----------
+    async adminUsoPreguntas(cursoId) { return ok(await sb.rpc('admin_uso_preguntas', { p_curso: cursoId })); },
+    async adminGuardarPregunta(p) {
+      const datos = { enunciado: p.enunciado, opciones: p.opciones, correcta: p.correcta, activa: p.activa };
+      if (p.id) return ok(await sb.from('preguntas').update(datos).eq('id', p.id).select().single());
+      return ok(await sb.from('preguntas').insert({ ...datos, curso_id: p.curso_id }).select().single());
+    },
+    async adminBorrarPregunta(id) { return ok(await sb.from('preguntas').delete().eq('id', id)); },
+
     // ---------- Administración ----------
     async adminPendientes() { return ok(await sb.rpc('admin_pendientes')); },
     async adminConsultas() {
@@ -271,7 +384,8 @@
     },
     // Preguntas del examen de un curso, con la respuesta correcta (solo el responsable)
     async adminPreguntas(cursoId) {
-      return sb.from('preguntas').select('id, enunciado, opciones, correcta').eq('curso_id', cursoId).order('id').then(ok);
+      return sb.from('preguntas').select('id, enunciado, opciones, correcta, activa, creado_en').eq('curso_id', cursoId)
+        .order('creado_en').order('id').then(ok);
     },
     // Todo lo de un alumno, para su ficha
     async adminAlumno(id) {

@@ -1,7 +1,7 @@
 // Service worker de la Academia: permite instalar la app y abrirla sin conexión.
 // Siempre pide primero la versión nueva a internet; usa la copia guardada solo si no hay red.
 // Nunca guarda los datos de Supabase (cursos, alumnos, exámenes): esos van siempre en vivo.
-const CACHE = 'academia-v2';
+const CACHE = 'academia-v3';
 const BASE = ['./', 'index.html', 'estilos.css', 'config.js', 'marca.js', 'api.js', 'certificado.js', 'app.js',
   'manifest.webmanifest', 'iconos/icono-192.png', 'iconos/icono-512.png'];
 

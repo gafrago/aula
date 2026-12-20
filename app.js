@@ -152,7 +152,16 @@
       esAdmin ? API.adminPendientes().catch(() => null) : Promise.resolve(null),
       API.rutas().catch(() => []),
     ]);
-    const recs = await recordatorios(cursos, insc).catch(() => []);
+    const [recs, constancia] = await Promise.all([
+      recordatorios(cursos, insc).catch(() => []),
+      uid && !esAdmin && insc.length ? API.miConstancia().catch(() => null) : Promise.resolve(null),
+    ]);
+    if (esAdmin && pend) {
+      const dl = pend.ultimo_latido ? haceDias(pend.ultimo_latido) : null;
+      if (dl == null || dl > 4) recs.push({ tipo: 'alerta', texto: dl == null ? 'La señal automática que mantiene activa la base todavía no llegó' : `La señal automática no llega hace ${dl} días`, href: '#/admin/copia', boton: 'Revisar' });
+      if (!pend.ultima_copia || haceDias(pend.ultima_copia) > 30) recs.push({ tipo: 'alerta', texto: pend.ultima_copia ? 'Hace más de un mes que no descargás la copia de seguridad' : 'Todavía no descargaste ninguna copia de seguridad', href: '#/admin/copia', boton: 'Descargar copia' });
+      if (pend.entregas) recs.push({ tipo: 'proyecto', texto: `${pend.entregas} proyecto${pend.entregas === 1 ? '' : 's'} para corregir`, href: '#/admin/entregas', boton: 'Corregir' });
+    }
     const porCurso = Object.fromEntries(insc.map((i) => [i.curso_id, i]));
     const AREAS = C.AREAS || [];
     const posArea = (a) => (AREAS.indexOf(a) + 1) || 999;
@@ -277,7 +286,7 @@
         ${botonCurso(dest, porCurso[dest.id])}
       </div></div>` : '';
 
-    pintar(`${avisoCuenta()}${portada}${bloqueRecordatorios(recs)}${avisoAdmin}${franja}
+    pintar(`${avisoCuenta()}${portada}${bloqueRecordatorios(recs)}${bloqueConstancia(constancia)}${avisoAdmin}${franja}
 
       <section class="envoltura bloque" id="catalogo">
         <h2 class="titulo-seccion">Cursos disponibles</h2>
@@ -310,6 +319,7 @@
         </div>
       </section>`);
     activarCatalogo();
+    activarConstancia();
     document.getElementById('ir-catalogo')?.addEventListener('click', () =>
       document.getElementById('catalogo').scrollIntoView({ behavior: 'smooth' }));
   }
@@ -472,12 +482,14 @@
     cargando();
     const c = await API.curso(slug);
     if (!c) return error(new Error('No encontramos ese curso.'));
-    const [insc, mats, prog, ex] = await Promise.all([
+    const [insc, mats, prog, ex, notas] = await Promise.all([
       API.misInscripciones().then((l) => l.find((i) => i.curso_id === c.id)),
       API.materiales(c.id),
       API.progreso(estado.sesion.user.id),
       API.estadoExamen(c.id).catch(() => null),
+      API.misNotas().catch(() => []),
     ]);
+    const conNota = new Set(notas.map((n) => n.material_id));
     if (!estado.perfil?.es_admin && !vigente(insc)) return ir('#/curso/' + slug);
 
     // ordenar material por módulo y orden
@@ -512,6 +524,8 @@
             <ul class="aula-resultados" id="aula-resultados" hidden></ul>
           </div>
           <p class="aula-extras"><a href="#/consultas/${esc(slug)}">Consultas del curso</a>
+            ${c.requiere_proyecto && !modoResp ? `<a href="#/proyecto/${esc(slug)}">Proyecto final</a>` : ''}
+            ${conNota.size && !modoResp ? `<a href="#/notas/${esc(slug)}">Mis notas (${conNota.size})</a>` : ''}
             <button type="button" class="enlace-boton" id="btn-offline">Guardar para usar sin conexión</button></p>
           <ol class="ruta ruta-aula">
             ${c.modulos.map((mo) => `
@@ -523,7 +537,7 @@
                   ${mats.filter((m) => m.modulo_id === mo.id).map((m) => `
                     <li><a href="#/aula/${esc(slug)}/${m.id}" class="${m.id === actual.id ? 'activo' : ''}" ${m.id === actual.id ? 'aria-current="page"' : ''}>
                       <span class="tilde ${vistos.has(m.id) ? 'tilde-si' : ''}" aria-label="${vistos.has(m.id) ? 'Visto' : 'Pendiente'}"></span>
-                      ${esc(m.titulo)}</a></li>`).join('')}
+                      ${esc(m.titulo)}${conNota.has(m.id) ? ' <span class="marca-nota" title="Tiene nota">✎</span>' : ''}</a></li>`).join('')}
                 </ul>
               </li>`).join('')}
             ${c.examen_preguntas ? (() => { const r = resumenExamen(ex); return `
@@ -540,7 +554,13 @@
           <p class="aula-ubicacion">Módulo ${actual.modulos.orden}: ${esc(actual.modulos.titulo)}</p>
           <h1 class="titulo-grande">${esc(actual.titulo)}</h1>
           <p class="aula-minutos">${actual.tipo === 'video' && !actual.minutos ? 'Video complementario: se mira en YouTube' : `${actual.minutos} minutos aprox.`}</p>
+          ${actual.tipo === 'lectura' || (actual.contenido && actual.tipo !== 'enlace') ? `<div class="lector" role="group" aria-label="Escuchar el material">
+            <button type="button" class="boton-chico" id="btn-escuchar" aria-pressed="false">Escuchar</button>
+            <button type="button" class="boton-chico" id="btn-detener" hidden>Detener</button>
+            <label>Velocidad <select id="sel-velocidad"><option value="0.8">Lenta</option><option value="1">Normal</option><option value="1.2">Rápida</option><option value="1.5">Muy rápida</option></select></label>
+          </div>` : ''}
           <div id="material">${renderMaterial(actual)}</div>
+          ${modoResp ? '' : bloqueNota(notas.find((n) => n.material_id === actual.id))}
           <div class="aula-pie">
             <label class="check-visto">
               <input type="checkbox" id="chk-visto" ${vistos.has(actual.id) ? 'checked' : ''}>
@@ -574,6 +594,8 @@
     const btnArchivo = document.getElementById('btn-archivo');
     if (btnArchivo) btnArchivo.onclick = () => abrirArchivo(actual.ruta_archivo);
     activarBuscadorAula(slug, mats);
+    activarLector();
+    if (!modoResp) activarNota(actual.id);
     document.getElementById('btn-offline').onclick = async (ev) => {
       try { await API.guardarParaSinConexion(slug); avisar('Listo: este curso quedó guardado en este dispositivo. Los videos y archivos necesitan internet.'); ev.target.textContent = 'Guardado en este dispositivo'; }
       catch (e) { avisar(e.message, 'error'); }
@@ -655,7 +677,7 @@
         <div class="panel resultado resultado-ok">
           <h1 class="titulo-grande">Examen aprobado</h1>
           <p>Tu mejor nota: <strong>${formatoNota(ex.mejor_nota)} %</strong>.</p>
-          ${ex.certificado.estado === 'pendiente' ? textoPendiente() :
+          ${ex.certificado.estado === 'pendiente' ? textoPendiente(c) :
             `<p>Tu certificado está listo.</p>
              <div class="acciones"><a class="boton boton-senal" href="#/certificados">Ver mis certificados</a></div>`}
         </div>
@@ -698,9 +720,10 @@
     };
   }
 
-  function textoPendiente() {
-    return `<p>Aprobaste el examen. Para recibir el certificado, enviá tu <strong>proyecto final</strong> (el PDF del tablero)
-      a <a href="mailto:${esc(M.contacto)}">${esc(M.contacto)}</a>. El certificado se emite cuando el responsable lo revisa.</p>`;
+  function textoPendiente(c) {
+    return `<p>Aprobaste el examen. Para recibir el certificado falta tu <strong>proyecto final</strong>:
+      el certificado se emite cuando el responsable lo aprueba.</p>
+      <div class="acciones"><a class="boton boton-senal" href="#/proyecto/${esc(c.slug)}">Entregar o ver mi proyecto</a></div>`;
   }
 
   const formatoNota = (n) => String(Number(n)).replace('.', ',');
@@ -808,7 +831,7 @@
         <h1 class="titulo-grande">${r.aprobado ? '¡Aprobaste!' : r.fuera_de_tiempo ? 'Examen fuera de tiempo' : 'No alcanzaste la nota mínima'}</h1>
         <p>Respondiste bien <strong>${r.correctas} de ${r.total}</strong> preguntas. La nota mínima es ${r.nota_minima} %.</p>
         ${r.aprobado
-          ? (cert && cert.estado === 'pendiente' ? textoPendiente()
+          ? (cert && cert.estado === 'pendiente' ? textoPendiente(c)
             : `<p>Tu certificado ya está disponible. Código <strong>${esc(cert ? cert.codigo : '')}</strong>.</p>
                <div class="acciones"><button class="boton boton-senal" type="button" id="btn-cert">Descargar el certificado (PDF)</button>
                <a class="boton boton-claro" href="#/certificados">Mis certificados</a></div>`)
@@ -847,10 +870,12 @@
   async function vistaCertificados() {
     if (!requiereSesion()) return;
     cargando();
-    const [lista, certsRuta, reps, encs, rutas, cursos] = await Promise.all([
+    const [lista, certsRuta, reps, encs, rutas, cursos, imps] = await Promise.all([
       API.misCertificados(), API.misCertificadosRuta().catch(() => []), API.misRepasos().catch(() => []),
       API.misEncuestas().catch(() => []), API.rutas().catch(() => []), API.cursos().catch(() => []),
+      API.misImpactos().catch(() => []),
     ]);
+    const impListo = new Set(imps.filter(impactoListo).map((i) => i.curso_id));
     const emitidos = lista.filter((k) => k.estado === 'emitido');
     const rutasEnCurso = armarRutas(rutas, cursos, lista, certsRuta).filter((x) => x.aprobados > 0 && !x.certificado);
     const opinadas = new Set(encs.map((e) => e.curso_id));
@@ -884,7 +909,8 @@
             <div><h3>Ruta: ${esc(k.ruta_titulo)}</h3>
               <p class="curso-meta">Emitido el ${fecha(k.emitido_en)} · Código <strong>${esc(k.codigo)}</strong> · ${k.carga_horaria} h</p></div>
             <div class="cert-acciones"><button class="boton boton-senal" type="button" data-pdf-ruta="${k.id}">Descargar PDF</button>
-              <button class="boton boton-claro" type="button" data-copiar="${esc(k.codigo)}">Copiar enlace de verificación</button></div>
+              <button class="boton boton-claro" type="button" data-copiar="${esc(k.codigo)}">Copiar enlace de verificación</button>
+              ${botonLinkedIn('Ruta de formación: ' + k.ruta_titulo, k.codigo, k.emitido_en)}</div>
           </article>`).join('')}
           ${lista.map((k) => `<article class="curso-fila cert-fila">
             <div>
@@ -892,12 +918,15 @@
               <p class="curso-meta">${k.estado === 'pendiente'
                 ? 'Examen aprobado. Certificado en revisión del proyecto final'
                 : `Emitido el ${fecha(k.emitido_en)} · Código <strong>${esc(k.codigo)}</strong> · ${k.carga_horaria} h`}
-                ${!opinadas.has(k.curso_id) && k.cursos?.slug ? ` · <a href="#/opinar/${esc(k.cursos.slug)}">Dar mi opinión</a>` : ''}</p>
+                ${!opinadas.has(k.curso_id) && k.cursos?.slug ? ` · <a href="#/opinar/${esc(k.cursos.slug)}">Dar mi opinión</a>` : ''}
+                ${impListo.has(k.curso_id) && k.cursos?.slug ? ` · <a href="#/impacto/${esc(k.cursos.slug)}">¿Lo aplicaste?</a>` : ''}</p>
             </div>
-            ${k.estado === 'pendiente' ? '<span class="chip chip-pendiente">En revisión</span>' : `
+            ${k.estado === 'pendiente' ? `<div class="cert-acciones"><span class="chip chip-pendiente">En revisión</span>
+              ${k.cursos?.slug ? `<a class="boton boton-claro" href="#/proyecto/${esc(k.cursos.slug)}">Mi proyecto</a>` : ''}</div>` : `
             <div class="cert-acciones">
               <button class="boton boton-senal" type="button" data-pdf="${k.id}">Descargar PDF</button>
               <button class="boton boton-claro" type="button" data-copiar="${esc(k.codigo)}">Copiar enlace de verificación</button>
+              ${botonLinkedIn(k.curso_titulo, k.codigo, k.emitido_en)}
             </div>`}
           </article>`).join('')}</div>`
         : `<div class="panel"><p>Todavía no tenés certificados. Se obtienen aprobando el examen final de cada curso.</p>
@@ -1437,12 +1466,21 @@
   async function recordatorios(cursos, insc) {
     const uid = estado.sesion?.user?.id;
     if (!uid || estado.perfil?.es_admin) return [];
-    const [reps, certs, encs, mias, rutas, certsRuta] = await Promise.all([
+    const [reps, certs, encs, mias, rutas, certsRuta, ents, imps] = await Promise.all([
       API.misRepasos().catch(() => []), API.misCertificados().catch(() => []), API.misEncuestas().catch(() => []),
       API.misConsultas(uid).catch(() => []), API.rutas().catch(() => []), API.misCertificadosRuta().catch(() => []),
+      API.misEntregasTodas().catch(() => []), API.misImpactos().catch(() => []),
     ]);
     const porId = Object.fromEntries(cursos.map((c) => [c.id, c]));
     const items = [];
+    const ultimaEnt = {};
+    ents.forEach((e) => { if (!ultimaEnt[e.curso_id] || e.version > ultimaEnt[e.curso_id].version) ultimaEnt[e.curso_id] = e; });
+    Object.values(ultimaEnt).filter((e) => e.estado === 'a_corregir').forEach((e) => { const c = porId[e.curso_id]; if (c) items.push({ tipo: 'proyecto',
+      texto: `Tu proyecto de <strong>${esc(c.titulo)}</strong> tiene una devolución con correcciones`, href: `#/proyecto/${esc(c.slug)}`, boton: 'Ver la devolución' }); });
+    certs.filter((k) => k.estado === 'pendiente' && !ultimaEnt[k.curso_id]).forEach((k) => { const c = porId[k.curso_id]; if (c) items.push({ tipo: 'proyecto',
+      texto: `Aprobaste el examen de <strong>${esc(c.titulo)}</strong>: falta entregar el proyecto final`, href: `#/proyecto/${esc(c.slug)}`, boton: 'Entregar' }); });
+    imps.filter(impactoListo).slice(0, 2).forEach((i) => { if (i.cursos) items.push({ tipo: 'impacto',
+      texto: `¿Pudiste aplicar en tu trabajo lo de <strong>${esc(i.cursos.titulo)}</strong>? (1 minuto)`, href: `#/impacto/${esc(i.cursos.slug)}`, boton: 'Responder' }); });
     reps.filter(repasoListo).forEach((r) => items.push({ tipo: 'repaso', texto: `Repaso de <strong>${esc(r.curso)}</strong>: 5 preguntas, unos 3 minutos`, href: `#/repaso/${r.id}`, boton: 'Hacer el repaso' }));
     const vistas = leerVistas();
     mias.filter((q) => (vistas[q.id] ? new Date(q.actualizada) > new Date(vistas[q.id]) : q.respondida))
@@ -1529,7 +1567,7 @@
     </div>`);
   }
 
-  function pintarOpiniones(lista) {
+  function pintarOpiniones(lista, impacto) {
     const est = (n) => n == null ? '—' : `${String(n).replace('.', ',')} / 5`;
     pintar(`<div class="envoltura bloque">
       <h1 class="titulo-grande">Panel del responsable</h1>
@@ -1547,7 +1585,764 @@
           </tbody></table></div>`
         : '<p class="vacio-bloque">Todavía no hay opiniones. Se piden al aprobar cada curso.</p>'}
       </section>
+      <section class="seccion-panel">
+        <h2 class="titulo-seccion">Aplicación en el trabajo (a los 60 días)</h2>
+        <p class="nota">A los dos meses de cada certificado se pregunta si lo aplicaron. Es el dato que más pesa ante la jefatura.</p>
+        ${tablaImpacto(impacto)}
+      </section>
     </div>`);
+  }
+
+  // =================================================================
+  //  FASE 5 · PROYECTO FINAL
+  // =================================================================
+  const RUBRICA_GENERAL = [
+    { criterio: 'Cumple la consigna', detalle: 'Resuelve todo lo que pide el enunciado.' },
+    { criterio: 'Correcto técnicamente', detalle: 'Usa bien las herramientas y no tiene errores.' },
+    { criterio: 'Claro y presentable', detalle: 'Ordenado, con títulos y fácil de entender.' },
+    { criterio: 'Útil para la unidad', detalle: 'Se podría usar en el trabajo real.' },
+  ];
+  const NIVELES = ['', 'Insuficiente', 'Regular', 'Bien', 'Muy bien'];
+  const ESTADO_ENTREGA = { enviada: ['En corrección', 'chip-pendiente'], aprobada: ['Aprobado', 'chip-ok'], a_corregir: ['Para corregir', 'chip-vencido'] };
+  const chipEntrega = (e) => { const [t, k] = ESTADO_ENTREGA[e.estado] || [e.estado, '']; return `<span class="chip ${k}">${t}</span>`; };
+  const tamanoTxt = (b) => !b ? '' : b < 1048576 ? `${Math.max(1, Math.round(b / 1024))} KB` : `${(b / 1048576).toFixed(1).replace('.', ',')} MB`;
+  const rubricaDe = (r) => (Array.isArray(r) && r.length ? r : RUBRICA_GENERAL);
+
+  function detallePuntajes(rub, e) {
+    if (!Array.isArray(e.puntajes)) return '';
+    const total = e.puntajes.reduce((t, n) => t + (+n || 0), 0);
+    return `<ul class="puntajes">${rub.map((r, i) => `<li><span>${esc(r.criterio)}</span><strong>${e.puntajes[i] || '—'} · ${NIVELES[e.puntajes[i]] || ''}</strong></li>`).join('')}</ul>
+      <p class="nota">Total: ${total} de ${rub.length * 4}</p>`;
+  }
+  const queEntrego = (e) => e.archivo
+    ? `Archivo: ${esc(e.nombre_archivo || e.archivo.split('/').pop())}${tamanoTxt(e.tamano) ? ` (${tamanoTxt(e.tamano)})` : ''}`
+    : `Enlace: <a href="${esc(e.enlace)}" target="_blank" rel="noopener noreferrer">${esc(e.enlace)}</a>`;
+
+  async function vistaProyecto(slug) {
+    if (!requiereSesion()) return;
+    cargando();
+    const c = await API.curso(slug);
+    if (!c) return error(new Error('No encontramos ese curso.'));
+    if (!c.requiere_proyecto) return error(new Error('Este curso no tiene proyecto final.'));
+    const [entregas, rubApi, certs] = await Promise.all([
+      API.misEntregas(c.id), API.rubrica(c.id).catch(() => null), API.misCertificados().catch(() => [])]);
+    const rub = rubricaDe(rubApi);
+    const ultima = entregas[entregas.length - 1];
+    const cert = certs.find((k) => k.curso_id === c.id && k.estado !== 'anulado');
+    const puede = !ultima || ultima.estado === 'a_corregir';
+    pintar(`<div class="envoltura angosta bloque">
+      <p class="volver"><a href="#/aula/${esc(slug)}">${esc(c.titulo)}</a></p>
+      <h1 class="titulo-grande">Proyecto final</h1>
+      <p class="bajada">${esc(c.titulo)}</p>
+      ${ultima?.estado === 'aprobada' ? `<div class="panel resultado resultado-ok"><h2 class="titulo-seccion">Proyecto aprobado</h2>
+          <p>${cert?.estado === 'emitido' ? 'Tu certificado ya está emitido.' : 'Cuando apruebes el examen final, el certificado se emite en el momento.'}</p>
+          <div class="acciones">${cert?.estado === 'emitido' ? '<a class="boton boton-senal" href="#/certificados">Ver mis logros</a>'
+            : `<a class="boton boton-senal" href="#/examen/${esc(slug)}">Ir al examen final</a>`}</div></div>` : ''}
+      <section class="seccion-panel">
+        <h2 class="titulo-seccion">Cómo se evalúa</h2>
+        <p class="nota">La consigna está en el último módulo del curso. Cada criterio se califica de 1 (insuficiente) a 4 (muy bien).</p>
+        <ul class="rubrica">${rub.map((r) => `<li><strong>${esc(r.criterio)}</strong><span>${esc(r.detalle || '')}</span></li>`).join('')}</ul>
+      </section>
+      ${entregas.length ? `<section class="seccion-panel"><h2 class="titulo-seccion">Mis entregas</h2>
+        <ol class="entregas">${entregas.slice().reverse().map((e) => `<li class="entrega">
+          <div class="entrega-cab"><strong>Entrega ${e.version}</strong> ${chipEntrega(e)} <small>${fecha(e.creado_en)}</small></div>
+          <p class="entrega-que">${queEntrego(e)}</p>
+          ${e.comentario ? `<p class="entrega-coment">${textoLibre(e.comentario)}</p>` : ''}
+          ${e.corregida_en ? `<div class="entrega-devolucion"><p class="nota">Devolución del ${fecha(e.corregida_en)}</p>
+            ${detallePuntajes(rub, e)}${e.devolucion ? `<p>${textoLibre(e.devolucion)}</p>` : ''}</div>` : ''}
+        </li>`).join('')}</ol></section>` : ''}
+      ${puede ? `<section class="seccion-panel">
+        <h2 class="titulo-seccion">${ultima ? 'Enviar la versión corregida' : 'Enviar mi proyecto'}</h2>
+        <p class="aviso-bloque">Usá solo <strong>datos ficticios</strong>, como en los ejercicios. No subas información reservada, personal ni real de la unidad.</p>
+        <form id="f-proyecto" class="formulario">
+          <fieldset class="campo opciones-entrega"><legend>¿Cómo lo vas a entregar?</legend>
+            <label><input type="radio" name="modo" value="archivo" checked> Subir un archivo (hasta 10 MB)</label>
+            <label><input type="radio" name="modo" value="enlace"> Pegar un enlace (OneDrive, Drive…)</label>
+          </fieldset>
+          <label class="campo" id="campo-archivo"><span>Archivo</span>
+            <input type="file" name="archivo" accept=".pdf,.docx,.doc,.xlsx,.xls,.pptx,.pbix,.zip,.png,.jpg,.jpeg,.txt,.csv,.py,.ipynb"></label>
+          <label class="campo" id="campo-enlace" hidden><span>Enlace (con permiso para ver)</span>
+            <input type="url" name="enlace" placeholder="https://…" inputmode="url"></label>
+          <label class="campo"><span>Comentario para el responsable (opcional)</span>
+            <textarea name="comentario" rows="3" maxlength="2000" placeholder="Qué hiciste, qué te costó, qué corregiste…"></textarea></label>
+          <p class="form-error" role="alert"></p>
+          <div class="acciones"><button class="boton boton-senal" type="submit">Enviar el proyecto</button></div>
+        </form></section>`
+        : ultima?.estado === 'enviada' ? '<p class="aviso-bloque">Tu entrega está en corrección. La devolución va a aparecer acá y en «Para hacer», en la página de inicio.</p>' : ''}
+    </div>`);
+    const f = document.getElementById('f-proyecto');
+    if (!f) return;
+    f.querySelectorAll('[name=modo]').forEach((r) => { r.onchange = () => {
+      const enl = f.querySelector('[name=modo]:checked').value === 'enlace';
+      document.getElementById('campo-archivo').hidden = enl;
+      document.getElementById('campo-enlace').hidden = !enl;
+    }; });
+    f.onsubmit = (ev) => { ev.preventDefault(); enviar(f, async (d) => {
+      const modo = d.get('modo');
+      const datos = { comentario: (d.get('comentario') || '').trim() };
+      if (modo === 'enlace') {
+        datos.enlace = (d.get('enlace') || '').trim();
+        if (!/^https:\/\//.test(datos.enlace)) throw new Error('Pegá un enlace que empiece con https://');
+      } else {
+        const a = f.archivo.files[0];
+        if (!a) throw new Error('Elegí el archivo de tu proyecto.');
+        datos.archivo = await API.subirEntrega(slug, a);
+        datos.nombre = a.name; datos.tamano = a.size;
+      }
+      await API.entregarProyecto(c.id, datos);
+      avisar('¡Proyecto enviado! Te va a llegar la devolución en la plataforma.');
+      vistaProyecto(slug);
+    }); };
+  }
+
+  // ---------- Panel: entregas para corregir ----------
+  function pintarEntregasAdmin(lista) {
+    const filtro = admin.filtroEntregas || 'enviada';
+    const ver = lista.filter((e) => filtro === 'todas' || e.estado === filtro);
+    const n = (est) => lista.filter((e) => e.estado === est).length;
+    pintar(`<div class="envoltura bloque">
+      <h1 class="titulo-grande">Panel del responsable</h1>
+      ${pestanasAdmin('ent')}
+      <div class="filtro-chips" role="group" aria-label="Filtrar entregas">
+        ${[['enviada', `Por corregir (${n('enviada')})`], ['a_corregir', `Devueltas (${n('a_corregir')})`], ['aprobada', `Aprobadas (${n('aprobada')})`], ['todas', `Todas (${lista.length})`]]
+          .map(([k, t]) => `<button type="button" class="filtro-area ${filtro === k ? 'activo' : ''}" data-fe="${k}">${t}</button>`).join('')}
+      </div>
+      <p class="nota">Sugerencia: aprobar con 10 de 16 puntos o más y ningún criterio en 1. Al aprobar, si el alumno ya aprobó el examen, el certificado se emite solo.</p>
+      ${ver.length ? ver.map((e) => {
+        const rub = rubricaDe(e.cursos?.rubrica);
+        const p = e.perfiles || {};
+        return `<article class="panel entrega-admin" data-id="${e.id}">
+          <div class="entrega-cab"><strong>${esc(nombreLista(p))}</strong>${p.unidad ? ` <small>${esc(p.unidad)}</small>` : ''} ${chipEntrega(e)}</div>
+          <p class="curso-meta">${esc(e.cursos?.titulo || '')} · entrega ${e.version} · ${fecha(e.creado_en)}</p>
+          <p class="entrega-que">${queEntrego(e)}
+            ${e.archivo ? ` <button type="button" class="boton-chico" data-bajar="${esc(e.archivo)}">Descargar</button>` : ''}</p>
+          ${e.comentario ? `<p class="entrega-coment">${textoLibre(e.comentario)}</p>` : ''}
+          ${e.estado === 'enviada' ? `<form class="formulario corregir">
+            <div class="rubrica-tabla">${rub.map((r, i) => `<fieldset class="criterio"><legend>${esc(r.criterio)} <small>${esc(r.detalle || '')}</small></legend>
+              <div class="escala">${[1, 2, 3, 4].map((v) => `<label title="${NIVELES[v]}"><input type="radio" name="c${i}" value="${v}" required><span>${v}</span></label>`).join('')}</div></fieldset>`).join('')}</div>
+            <p class="total-rubrica nota">Total: <strong data-total>0</strong> de ${rub.length * 4}</p>
+            <label class="campo"><span>Devolución para el alumno</span><textarea name="devolucion" rows="3" maxlength="4000" placeholder="Qué está bien y qué tiene que corregir"></textarea></label>
+            <p class="form-error" role="alert"></p>
+            <div class="acciones"><button class="boton boton-senal" type="submit" data-accion="aprobar">Aprobar</button>
+              <button class="boton boton-claro" type="submit" data-accion="corregir">Pedir corrección</button></div>
+          </form>` : `<div class="entrega-devolucion">${detallePuntajes(rub, e)}${e.devolucion ? `<p>${textoLibre(e.devolucion)}</p>` : ''}</div>`}
+        </article>`; }).join('')
+      : '<p class="vacio-bloque">No hay entregas en esta lista.</p>'}
+    </div>`);
+    $main.querySelectorAll('[data-fe]').forEach((b) => { b.onclick = () => { admin.filtroEntregas = b.dataset.fe; pintarEntregasAdmin(lista); }; });
+    $main.querySelectorAll('[data-bajar]').forEach((b) => { b.onclick = async () => {
+      try { window.open(await API.urlEntrega(b.dataset.bajar), '_blank', 'noopener'); } catch (e) { avisar(e.message, 'error'); }
+    }; });
+    $main.querySelectorAll('form.corregir').forEach((f) => {
+      const art = f.closest('[data-id]');
+      const total = () => { f.querySelector('[data-total]').textContent = [...f.querySelectorAll('input[type=radio]:checked')].reduce((t, r) => t + +r.value, 0); };
+      f.onchange = total;
+      let accion = 'aprobar';
+      f.querySelectorAll('[data-accion]').forEach((b) => { b.onclick = () => { accion = b.dataset.accion; }; });
+      f.onsubmit = (ev) => { ev.preventDefault(); enviar(f, async (d) => {
+        const e = lista.find((x) => x.id === art.dataset.id);
+        const n = rubricaDe(e.cursos?.rubrica).length;
+        const punt = Array.from({ length: n }, (_, i) => Number(d.get('c' + i)));
+        if (accion === 'corregir' && !(d.get('devolucion') || '').trim()) throw new Error('Escribí qué tiene que corregir.');
+        const r = await API.corregirEntrega(e.id, punt, (d.get('devolucion') || '').trim(), accion === 'aprobar');
+        avisar(accion === 'aprobar' ? (r.certificado_emitido ? 'Proyecto aprobado y certificado emitido.' : 'Proyecto aprobado. El certificado sale cuando apruebe el examen.') : 'Devolución enviada.');
+        vistaAdmin('entregas');
+      }); };
+    });
+  }
+
+  // =================================================================
+  //  FASE 5 · IMPACTO EN EL TRABAJO (60 días)
+  // =================================================================
+  const OP_APLICO = ['', 'Sí, seguido', 'Algunas veces', 'Todavía no', 'No tuve ocasión'];
+  const OP_MEJORA = ['', 'Nada', 'Poco', 'Bastante', 'Mucho'];
+  const impactoListo = (i) => !i.respondido_en && new Date(i.disponible_en) <= new Date();
+
+  async function vistaImpacto(slug) {
+    if (!requiereSesion()) return;
+    cargando();
+    const c = await API.curso(slug);
+    if (!c) return error(new Error('No encontramos ese curso.'));
+    const i = (await API.misImpactos()).find((x) => x.curso_id === c.id);
+    if (!i) return error(new Error('No hay encuesta de aplicación para este curso.'));
+    if (!i.respondido_en && new Date(i.disponible_en) > new Date()) return error(new Error(`Esta encuesta se habilita el ${fecha(i.disponible_en)}.`));
+    const radios = (nombre, ops, valor) => `<div class="opciones-col">${ops.slice(1).map((t, k) => `
+      <label><input type="radio" name="${nombre}" value="${k + 1}" ${Number(valor) === k + 1 ? 'checked' : ''} ${nombre === 'aplico' ? 'required' : ''}> ${t}</label>`).join('')}</div>`;
+    pintar(`<div class="envoltura angosta bloque">
+      <p class="volver"><a href="#/certificados">Mis logros</a></p>
+      <form class="panel formulario encuesta" id="f-impacto">
+        <h1 class="titulo-seccion">¿Pudiste aplicar lo que aprendiste?</h1>
+        <p class="bajada">${esc(c.titulo)} · hace unos dos meses que lo aprobaste</p>
+        <p class="nota">Dos preguntas. Sirven para mostrar a la jefatura para qué sirve la capacitación.</p>
+        <fieldset class="campo"><legend>¿Usaste en tu trabajo algo de este curso?</legend>${radios('aplico', OP_APLICO, i.aplico)}</fieldset>
+        <fieldset class="campo"><legend>¿Cuánto te ahorró tiempo o mejoró tu trabajo? <small>(opcional)</small></legend>${radios('mejora', OP_MEJORA, i.mejora)}</fieldset>
+        <label class="campo"><span>Contá un ejemplo (opcional). Sin datos reservados ni nombres.</span>
+          <textarea name="ejemplo" rows="3" maxlength="1000" placeholder="Ej.: armé el parte semanal con una tabla dinámica y tardo la mitad">${esc(i.ejemplo || '')}</textarea></label>
+        <p class="form-error" role="alert"></p>
+        <button class="boton boton-senal" type="submit">${i.respondido_en ? 'Actualizar' : 'Enviar'}</button>
+      </form></div>`);
+    const f = document.getElementById('f-impacto');
+    f.onsubmit = (ev) => { ev.preventDefault(); enviar(f, async (d) => {
+      await API.responderImpacto(c.id, Number(d.get('aplico')), d.get('mejora') ? Number(d.get('mejora')) : null, (d.get('ejemplo') || '').trim());
+      avisar('¡Gracias! Tu respuesta quedó registrada.');
+      ir('#/');
+    }); };
+  }
+
+  function tablaImpacto(lista) {
+    if (!lista || !lista.length) return '<p class="vacio-bloque">Todavía no hay respuestas. Se piden a los 60 días de cada certificado.</p>';
+    return `<div class="tabla-envoltura"><table class="tabla">
+      <thead><tr><th>Curso</th><th>Respondieron</th><th>Lo aplicaron</th><th>¿Cuánto mejoró?</th><th>Ejemplos</th></tr></thead>
+      <tbody>${lista.map((x) => { const pct = x.respuestas ? Math.round((x.aplicaron / x.respuestas) * 100) : 0; return `<tr>
+        <td><strong>${esc(x.curso)}</strong></td><td>${x.respuestas} de ${x.programadas}</td>
+        <td class="nw">${x.respuestas ? `${barra(pct)} ${pct} %` : '—'}</td>
+        <td class="nw">${x.mejora == null ? '—' : `${String(x.mejora).replace('.', ',')} / 4`}</td>
+        <td>${x.ejemplos.length ? `<details><summary>${x.ejemplos.length} ejemplo${x.ejemplos.length === 1 ? '' : 's'}</summary>
+          <ul class="comentarios">${x.ejemplos.map((k) => `<li>«${esc(k.texto)}» <small>${fecha(k.fecha)}</small></li>`).join('')}</ul></details>` : '—'}</td></tr>`; }).join('')}
+      </tbody></table></div>`;
+  }
+
+  // =================================================================
+  //  FASE 5 · LINKEDIN
+  // =================================================================
+  function enlaceLinkedIn(titulo, codigo, emitido) {
+    const d = new Date(emitido || Date.now());
+    const q = new URLSearchParams({
+      startTask: 'CERTIFICATION_NAME', name: titulo, organizationName: M.nombre,
+      issueYear: String(d.getFullYear()), issueMonth: String(d.getMonth() + 1),
+      certUrl: urlVerificacion(codigo), certId: codigo,
+    });
+    return `https://www.linkedin.com/profile/add?${q.toString()}`;
+  }
+  const botonLinkedIn = (titulo, codigo, emitido) => `<a class="boton boton-claro boton-linkedin" href="${esc(enlaceLinkedIn(titulo, codigo, emitido))}"
+    target="_blank" rel="noopener noreferrer" title="Es opcional: vos decidís qué mostrar en tu perfil">Agregar a LinkedIn</a>`;
+
+  // =================================================================
+  //  FASE 5 · INFORME PARA LA JEFATURA
+  // =================================================================
+  const isoDia = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const fechaLargaDia = (iso) => new Date(iso + 'T12:00:00').toLocaleDateString('es-AR', { day: 'numeric', month: 'long', year: 'numeric' });
+  function periodoRapido(tipo) {
+    const h = new Date();
+    if (tipo === 'mes-anterior') return [isoDia(new Date(h.getFullYear(), h.getMonth() - 1, 1)), isoDia(new Date(h.getFullYear(), h.getMonth(), 0))];
+    if (tipo === 'anio') return [isoDia(new Date(h.getFullYear(), 0, 1)), isoDia(h)];
+    return [isoDia(new Date(h.getFullYear(), h.getMonth(), 1)), isoDia(h)];
+  }
+
+  async function pintarInforme() {
+    const g = admin.informe || (admin.informe = { periodo: periodoRapido('mes-anterior'), datos: null });
+    if (g.lema === undefined) g.lema = (await API.ajuste('lema').catch(() => '')) || '';
+    if (g.lugar === undefined) g.lugar = (await API.ajuste('lugar').catch(() => '')) || '';
+    const r = g.datos;
+    const num = (n) => Number(n || 0).toLocaleString('es-AR');
+    pintar(`<div class="envoltura bloque">
+      <h1 class="titulo-grande">Panel del responsable</h1>
+      ${pestanasAdmin('inf')}
+      <form class="panel formulario" id="f-informe">
+        <h2 class="titulo-seccion">Informe de actividad para la jefatura</h2>
+        <div class="filtro-chips">${[['mes-anterior', 'Mes anterior'], ['mes', 'Este mes'], ['anio', 'Este año']]
+          .map(([k, t]) => `<button type="button" class="filtro-area" data-per="${k}">${t}</button>`).join('')}</div>
+        <div class="filtros filtros-2">
+          <label class="campo"><span>Desde</span><input type="date" name="desde" value="${g.periodo[0]}" required></label>
+          <label class="campo"><span>Hasta</span><input type="date" name="hasta" value="${g.periodo[1]}" required></label>
+        </div>
+        <div class="filtros filtros-2">
+          <label class="campo"><span>Lema del año (membrete)</span><input name="lema" value="${esc(g.lema)}" maxlength="160" placeholder="Se guarda para los próximos informes"></label>
+          <label class="campo"><span>Lugar</span><input name="lugar" value="${esc(g.lugar)}" maxlength="80" placeholder="Ej.: Resistencia"></label>
+        </div>
+        <label class="campo"><span>Observaciones (opcional, van como último punto)</span>
+          <textarea name="obs" rows="3" maxlength="1500">${esc(g.obs || '')}</textarea></label>
+        <p class="form-error" role="alert"></p>
+        <div class="acciones"><button class="boton" type="submit">Ver resumen</button>
+          ${r ? '<button class="boton boton-senal" type="button" id="btn-pdf-informe">Descargar PDF</button>' : ''}</div>
+        <p class="nota">PDF en A4 con formato de nota: Times New Roman 12, márgenes 4 / 1,5 / 2,5 cm, párrafos numerados y tablas como anexos. Solo cifras: no incluye nombres ni datos personales.</p>
+      </form>
+      ${r ? `<section class="seccion-panel">
+        <h2 class="titulo-seccion">Del ${fechaLargaDia(r.desde)} al ${fechaLargaDia(r.hasta)}</h2>
+        <dl class="resumen-admin">
+          <div><dt>Inscripciones</dt><dd>${num(r.inscripciones)}</dd></div>
+          <div><dt>Alumnos con actividad</dt><dd>${num(r.activos)}</dd></div>
+          <div><dt>Certificados emitidos</dt><dd>${num(r.certificados)}</dd></div>
+          <div><dt>Horas certificadas</dt><dd>${num(r.horas)}</dd></div>
+        </dl>
+        <ul class="lista-simple">
+          <li>Cuentas habilitadas en total: ${num(r.cuentas_total)} (${num(r.cuentas_nuevas)} nuevas en el período)</li>
+          <li>Exámenes rendidos: ${num(r.examenes)}, aprobados: ${num(r.aprobados)}</li>
+          <li>Certificados de ruta: ${num(r.rutas)}</li>
+          <li>Consultas: ${num(r.consultas)} (${num(r.consultas_respondidas)} respondidas)</li>
+          <li>Opinión: ${r.opinion.n ? `${r.opinion.n} respuestas, utilidad ${String(r.opinion.utilidad).replace('.', ',')} / 5` : 'sin respuestas en el período'}</li>
+          <li>Aplicación en el trabajo: ${r.impacto.n ? `${Math.round((r.impacto.aplicaron / r.impacto.n) * 100)} % de ${r.impacto.n} lo aplicó` : 'sin respuestas en el período'}</li>
+        </ul>
+        <h3 class="area-titulo">Por unidad</h3>
+        ${r.por_unidad.length ? `<div class="tabla-envoltura"><table class="tabla tabla-compacta"><thead><tr><th>Unidad</th><th>Alumnos</th><th>Certificados</th><th>Horas</th></tr></thead>
+          <tbody>${r.por_unidad.map((u) => `<tr><td>${esc(u.unidad)}</td><td>${u.alumnos}</td><td>${u.certificados}</td><td>${u.horas}</td></tr>`).join('')}</tbody></table></div>` : '<p class="nota">Sin actividad.</p>'}
+        <h3 class="area-titulo">Por curso</h3>
+        ${r.por_curso.length ? `<div class="tabla-envoltura"><table class="tabla tabla-compacta"><thead><tr><th>Curso</th><th>Inscripciones</th><th>Certificados</th></tr></thead>
+          <tbody>${r.por_curso.map((x) => `<tr><td>${esc(x.curso)}</td><td>${x.inscripciones}</td><td>${x.certificados}</td></tr>`).join('')}</tbody></table></div>` : '<p class="nota">Sin actividad.</p>'}
+      </section>` : ''}
+    </div>`);
+    const f = document.getElementById('f-informe');
+    f.querySelectorAll('[data-per]').forEach((b) => { b.onclick = () => {
+      const [d, h] = periodoRapido(b.dataset.per); f.desde.value = d; f.hasta.value = h;
+    }; });
+    const leer = () => { g.periodo = [f.desde.value, f.hasta.value]; g.obs = f.obs.value.trim(); };
+    f.onsubmit = (ev) => { ev.preventDefault(); enviar(f, async () => {
+      leer();
+      if (g.periodo[0] > g.periodo[1]) throw new Error('La fecha «desde» es posterior a «hasta».');
+      const lema = f.lema.value.trim(), lugar = f.lugar.value.trim();
+      if (lema !== g.lema) { await API.guardarAjuste('lema', lema).catch(() => {}); g.lema = lema; }
+      if (lugar !== g.lugar) { await API.guardarAjuste('lugar', lugar).catch(() => {}); g.lugar = lugar; }
+      g.datos = await API.adminInforme(g.periodo[0], g.periodo[1]);
+      pintarInforme();
+    }); };
+    const b = document.getElementById('btn-pdf-informe');
+    if (b) b.onclick = async () => {
+      leer();
+      const t = b.textContent; b.disabled = true; b.textContent = 'Generando PDF…';
+      try { await Certificado.preparar(); pdfInforme(g); }
+      catch (e) { avisar('No se pudo generar el PDF: ' + e.message, 'error'); }
+      finally { b.disabled = false; b.textContent = t; }
+    };
+  }
+
+  // Nota en A4: Times 12, márgenes izq. 4 cm, der. 1,5 cm, sup. e inf. 2,5 cm
+  function pdfInforme(g) {
+    const r = g.datos;
+    const { jsPDF } = window.jspdf;
+    const doc = new jsPDF({ unit: 'mm', format: 'a4' });
+    const IZQ = 40, DER = 210 - 15, SUP = 25, INF = 297 - 25, ANCHO = DER - IZQ, LH = 6;
+    let y = SUP;
+    const num = (n) => Number(n || 0).toLocaleString('es-AR');
+    const fuente = (estilo = 'normal', tam = 12) => { doc.setFont('times', estilo); doc.setFontSize(tam); };
+    const salto = (alto) => { if (y + alto > INF - 8) { doc.addPage(); y = SUP; membrete(); } };
+    const membrete = () => {
+      if (!g.lema) return;
+      fuente('italic', 10); doc.setTextColor(60);
+      doc.text(`"${g.lema}"`, IZQ + ANCHO / 2, 15, { align: 'center', maxWidth: ANCHO });
+      doc.setTextColor(0);
+    };
+    const parrafo = (texto, { sangria = 0, estilo = 'normal' } = {}) => {
+      fuente(estilo);
+      const lineas = doc.splitTextToSize(texto, ANCHO - sangria);
+      lineas.forEach((ln, i) => {
+        salto(LH);
+        const ultima = i === lineas.length - 1;
+        doc.text(ln, IZQ + sangria, y, ultima ? {} : { align: 'justify', maxWidth: ANCHO - sangria });
+        y += LH;
+      });
+    };
+    const punto = (n, titulo, texto) => {
+      salto(LH * 2);
+      fuente('bold'); const et = `${n}. ${titulo}`; doc.text(et, IZQ, y);
+      const w = doc.getTextWidth(et) + 2.2;
+      fuente('normal');
+      const primera = doc.splitTextToSize(texto, ANCHO - w)[0] || '';
+      const resto = texto.slice(primera.length).trim();
+      doc.text(primera, IZQ + w, y, resto ? { align: 'justify', maxWidth: ANCHO - w } : {}); y += LH;
+      if (resto) parrafo(resto);
+      y += 2;
+    };
+    const tabla = (cab, filas, anchos) => {
+      const x0 = IZQ; const alto = 7;
+      const fila = (celdas, negrita) => {
+        salto(alto);
+        fuente(negrita ? 'bold' : 'normal', 11);
+        let x = x0;
+        celdas.forEach((t, i) => {
+          doc.rect(x, y - 5, anchos[i], alto);
+          const txt = doc.splitTextToSize(String(t), anchos[i] - 3)[0];
+          doc.text(txt, i ? x + anchos[i] - 2 : x + 2, y, i ? { align: 'right' } : {});
+          x += anchos[i];
+        });
+        y += alto;
+      };
+      fila(cab, true); filas.forEach((f) => fila(f, false));
+      y += 3;
+    };
+
+    membrete();
+    fuente('normal');
+    const hoy = new Date().toLocaleDateString('es-AR', { day: 'numeric', month: 'long', year: 'numeric' });
+    doc.text(`${g.lugar ? g.lugar + ', ' : ''}${hoy}`, DER, y, { align: 'right' }); y += LH * 2;
+    fuente('bold');
+    const tit = `INFORME DE ACTIVIDAD – ${M.nombre.toUpperCase()}`;
+    doc.text(tit, IZQ + ANCHO / 2, y, { align: 'center' });
+    const tw = doc.getTextWidth(tit); doc.setLineWidth(0.3); doc.line(IZQ + (ANCHO - tw) / 2, y + 1, IZQ + (ANCHO + tw) / 2, y + 1);
+    y += LH * 2;
+
+    const pct = (a, b) => (b ? Math.round((a / b) * 100) : 0);
+    let n = 1;
+    punto(n++, 'OBJETO:', `Informar la actividad de ${M.nombre}, iniciativa personal de capacitación gratuita para el personal, durante el período comprendido entre el ${fechaLargaDia(r.desde)} y el ${fechaLargaDia(r.hasta)}.`);
+    punto(n++, 'PARTICIPACIÓN:', `Al cierre del período hay ${num(r.cuentas_total)} cuentas habilitadas, ${num(r.cuentas_nuevas)} de ellas creadas en el período. Se registraron ${num(r.inscripciones)} inscripciones a cursos y ${num(r.activos)} alumnos estudiaron material en la plataforma.`);
+    punto(n++, 'RESULTADOS:', `Se rindieron ${num(r.examenes)} exámenes finales, de los cuales ${num(r.aprobados)} fueron aprobados. Se emitieron ${num(r.certificados)} certificados de curso, equivalentes a ${num(r.horas)} horas de capacitación${r.rutas ? `, y ${num(r.rutas)} certificados de ruta de formación` : ''}. Los alumnos realizaron ${num(r.consultas)} consultas, de las cuales ${num(r.consultas_respondidas)} fueron respondidas.`);
+    punto(n++, 'OPINIÓN Y APLICACIÓN:', (r.opinion.n
+      ? `En la encuesta de cierre (${num(r.opinion.n)} respuestas) los alumnos calificaron la utilidad de los cursos con ${String(r.opinion.utilidad).replace('.', ',')} sobre 5 y su intención de aplicarlos con ${String(r.opinion.aplicara).replace('.', ',')} sobre 5. `
+      : 'No se registraron respuestas a la encuesta de cierre en el período. ') + (r.impacto.n
+      ? `En la consulta realizada a los 60 días de aprobar, el ${pct(r.impacto.aplicaron, r.impacto.n)} % de quienes respondieron (${num(r.impacto.n)}) manifestó haber aplicado lo aprendido en su trabajo.`
+      : 'No se registraron respuestas a la consulta de aplicación a los 60 días en el período.'));
+    punto(n++, 'DETALLE:', 'La distribución por unidad se presenta en el Anexo 1 y la distribución por curso en el Anexo 2.');
+    if (g.obs) punto(n++, 'OBSERVACIONES:', g.obs);
+
+    salto(LH * 5); y += LH * 3;
+    fuente('normal');
+    const xf = IZQ + ANCHO * 0.62;
+    doc.text(M.responsable, xf, y, { align: 'center' }); y += LH;
+    doc.text(`Responsable de ${M.nombre}`, xf, y, { align: 'center' });
+
+    const anexo = (numero, titulo, cab, filas, anchos) => {
+      doc.addPage(); y = SUP; membrete();
+      fuente('bold'); doc.text(`ANEXO ${numero}`, IZQ + ANCHO / 2, y, { align: 'center' }); y += LH;
+      doc.text(titulo, IZQ + ANCHO / 2, y, { align: 'center' }); y += LH * 2;
+      if (filas.length) tabla(cab, filas, anchos); else { parrafo('Sin actividad en el período.'); }
+    };
+    anexo(1, 'ACTIVIDAD POR UNIDAD', ['Unidad', 'Alumnos', 'Certificados', 'Horas'],
+      r.por_unidad.map((u) => [u.unidad, u.alumnos, u.certificados, u.horas]), [ANCHO - 81, 27, 30, 24]);
+    anexo(2, 'ACTIVIDAD POR CURSO', ['Curso', 'Inscripciones', 'Certificados'],
+      r.por_curso.map((x) => [x.curso, x.inscripciones, x.certificados]), [ANCHO - 60, 30, 30]);
+
+    const total = doc.getNumberOfPages();
+    for (let i = 1; i <= total; i++) {
+      doc.setPage(i); fuente('normal', 8); doc.setTextColor(90);
+      doc.text(M.aviso, IZQ, 297 - 12, { maxWidth: ANCHO - 20 });
+      doc.text(`${i} / ${total}`, DER, 297 - 12, { align: 'right' });
+      doc.setTextColor(0);
+    }
+    doc.save(`Informe_${M.nombre.replace(/\s+/g, '_')}_${r.desde}_a_${r.hasta}.pdf`);
+  }
+
+  // =================================================================
+  //  FASE 5 · COPIA DE SEGURIDAD
+  // =================================================================
+  function cargarLib(src) {
+    return new Promise((res, rej) => {
+      if (document.querySelector(`script[src="${src}"]`)) return res();
+      const s = Object.assign(document.createElement('script'), { src, onload: res, onerror: () => rej(new Error('No se pudo cargar la librería')) });
+      document.head.appendChild(s);
+    });
+  }
+  function bajarArchivo(blob, nombre) {
+    const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: nombre });
+    document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  }
+  const HOJAS_COPIA = ['perfiles', 'inscripciones', 'progreso', 'intentos', 'certificados', 'certificados_ruta', 'repasos',
+    'encuestas', 'impacto', 'consultas', 'respuestas', 'entregas', 'preguntas'];
+
+  function pintarCopia() {
+    const p = admin.pend || {};
+    const dl = p.ultimo_latido ? haceDias(p.ultimo_latido) : null;
+    const dc = p.ultima_copia ? haceDias(p.ultima_copia) : null;
+    const estadoLatido = dl == null ? ['mal', 'Todavía no llegó ninguna señal automática. Activá la tarea de GitHub (ver el instructivo).']
+      : dl > 4 ? ['mal', `La última señal fue hace ${dl} días. Revisá en GitHub, pestaña Actions, que la tarea siga activa.`]
+      : ['bien', `Funcionando. Última señal: ${dl === 0 ? 'hoy' : dl === 1 ? 'ayer' : `hace ${dl} días`}.`];
+    const estadoCopia = dc == null ? ['mal', 'Nunca descargaste una copia.']
+      : dc > 30 ? ['mal', `La última copia es de hace ${dc} días. Conviene una por mes.`]
+      : ['bien', `Última copia: ${dc === 0 ? 'hoy' : `hace ${dc} días`} (${fecha(p.ultima_copia)}).`];
+    pintar(`<div class="envoltura bloque">
+      <h1 class="titulo-grande">Panel del responsable</h1>
+      ${pestanasAdmin('copia')}
+      <div class="estado-servicio">
+        <article class="panel estado-${estadoLatido[0]}"><h2 class="titulo-seccion">Base de datos activa</h2>
+          <p>${estadoLatido[1]}</p>
+          <p class="nota">El plan gratuito de Supabase pausa el proyecto si pasa una semana sin uso. Una tarea de GitHub le da una señal cada 3 días.</p></article>
+        <article class="panel estado-${estadoCopia[0]}"><h2 class="titulo-seccion">Copia de seguridad</h2>
+          <p>${estadoCopia[1]}</p>
+          <p class="nota">El plan gratuito no guarda copias automáticas. La copia incluye cuentas, inscripciones, avance, exámenes (sin respuestas), certificados, encuestas, consultas, entregas y el banco de preguntas.
+            No incluye las notas personales de los alumnos ni los archivos subidos.</p>
+          <div class="acciones"><button class="boton boton-senal" type="button" id="btn-copia-xlsx">Descargar copia (Excel)</button>
+            <button class="boton boton-claro" type="button" id="btn-copia-json">Copia completa (JSON)</button></div>
+        </article>
+      </div>
+      <p class="aviso-bloque">La copia tiene <strong>datos personales</strong> (Ley 25.326). Guardala en un pendrive o carpeta personal protegida.
+        No la subas a sitios públicos ni la compartas.</p>
+    </div>`);
+    const bajar = async (boton, formato) => {
+      const t = boton.textContent; boton.disabled = true; boton.textContent = 'Preparando…';
+      try {
+        const d = await API.adminCopia();
+        const sello = isoDia(new Date());
+        if (formato === 'json') {
+          bajarArchivo(new Blob([JSON.stringify(d, null, 1)], { type: 'application/json' }), `copia-academia-${sello}.json`);
+        } else {
+          await cargarLib('https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js');
+          const X = window.XLSX; const wb = X.utils.book_new();
+          const plano = (v) => v == null ? '' : typeof v === 'object' ? JSON.stringify(v) : v;
+          X.utils.book_append_sheet(wb, X.utils.aoa_to_sheet([
+            [`Copia de ${M.nombre}`], [`Generada: ${new Date(d.generada).toLocaleString('es-AR')}`],
+            ['Contiene datos personales (Ley 25.326): guardala en un lugar protegido.'], [],
+            ['Hoja', 'Registros'], ...HOJAS_COPIA.map((h) => [h, (d[h] || []).length])]), 'Leeme');
+          HOJAS_COPIA.forEach((h) => {
+            const filas = (d[h] || []).map((o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, plano(v)])));
+            X.utils.book_append_sheet(wb, filas.length ? X.utils.json_to_sheet(filas) : X.utils.aoa_to_sheet([['(sin registros)']]), h.slice(0, 31));
+          });
+          X.writeFile(wb, `copia-academia-${sello}.xlsx`);
+        }
+        admin.pend = { ...admin.pend, ultima_copia: new Date().toISOString() };
+        avisar('Copia descargada. Guardala en un lugar seguro.');
+        pintarCopia();
+      } catch (e) { avisar(e.message, 'error'); boton.disabled = false; boton.textContent = t; }
+    };
+    document.getElementById('btn-copia-xlsx').onclick = (ev) => bajar(ev.target, 'xlsx');
+    document.getElementById('btn-copia-json').onclick = (ev) => bajar(ev.target, 'json');
+  }
+
+  // =================================================================
+  //  FASE 5 · CONSTANCIA SEMANAL
+  // =================================================================
+  function calcularConstancia(k) {
+    const base = new Date((k.hoy || isoDia(new Date())) + 'T12:00:00');
+    const lunes = (d) => { const x = new Date(d); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return x; };
+    const mas = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
+    const dias = new Set((k.dias || []).map(String));
+    const libres = new Set((k.libres || []).map(String));
+    const cuenta = (l) => [0, 1, 2, 3, 4, 5, 6].filter((i) => dias.has(isoDia(mas(l, i)))).length;
+    const meta = k.meta || 3;
+    const cumple = (l) => cuenta(l) >= meta || libres.has(isoDia(l));
+    const l0 = lunes(base);
+    let racha = 0; let w = mas(l0, -7);
+    while (racha < 12 && cumple(w)) { racha++; w = mas(w, -7); }
+    if (cumple(l0)) racha++;
+    const semana = [0, 1, 2, 3, 4, 5, 6].map((i) => { const d = mas(l0, i); return { iso: isoDia(d), hecho: dias.has(isoDia(d)), futuro: d > base, hoy: isoDia(d) === isoDia(base) }; });
+    const libreMes = [...libres].some((s) => s.slice(0, 7) === isoDia(l0).slice(0, 7));
+    return { meta, esta: cuenta(l0), semana, racha, libreHoy: libres.has(isoDia(l0)), libreMes };
+  }
+
+  function bloqueConstancia(k) {
+    if (!k) return '';
+    const s = calcularConstancia(k);
+    const LETRAS = ['L', 'M', 'M', 'J', 'V', 'S', 'D'];
+    const logrado = s.esta >= s.meta;
+    return `<section class="envoltura constancia" aria-label="Mi semana de estudio">
+      <div class="constancia-caja">
+        <div>
+          <h2 class="titulo-seccion">Mi semana</h2>
+          <p class="constancia-txt">${s.libreHoy ? 'Semana libre: no corta tu constancia.' : logrado ? `¡Meta cumplida! ${s.esta} de ${s.meta} días.` : `${s.esta} de ${s.meta} días esta semana.`}
+            ${s.racha > 1 ? ` <strong>${s.racha} semanas seguidas</strong> cumpliendo tu meta.` : ''}</p>
+        </div>
+        <ol class="constancia-dias">${s.semana.map((d, i) => `<li class="${d.hecho ? 'si' : ''} ${d.hoy ? 'hoy' : ''} ${d.futuro ? 'futuro' : ''}" title="${fechaLargaDia(d.iso)}${d.hecho ? ': estudiaste' : ''}"><span>${LETRAS[i]}</span></li>`).join('')}</ol>
+        <div class="constancia-ajustes">
+          <label>Meta: <select id="sel-meta" aria-label="Días por semana">${[1, 2, 3, 4, 5, 6, 7].map((n) => `<option value="${n}" ${n === s.meta ? 'selected' : ''}>${n} día${n === 1 ? '' : 's'} por semana</option>`).join('')}</select></label>
+          ${s.libreHoy ? '' : s.libreMes ? '<small>Ya usaste la semana libre de este mes.</small>'
+            : '<button type="button" class="enlace-boton" id="btn-libre" title="Para guardias, comisiones o licencias: una por mes">Tomar semana libre</button>'}
+        </div>
+      </div>
+    </section>`;
+  }
+  function activarConstancia() {
+    const sel = document.getElementById('sel-meta');
+    if (sel) sel.onchange = async () => { try { await API.fijarMeta(Number(sel.value)); avisar('Meta actualizada.'); vistaInicio(); } catch (e) { avisar(e.message, 'error'); } };
+    const b = document.getElementById('btn-libre');
+    if (b) b.onclick = async () => { try { await API.tomarSemanaLibre(); avisar('Listo: esta semana no corta tu constancia.'); vistaInicio(); } catch (e) { avisar(e.message, 'error'); } };
+  }
+
+  // =================================================================
+  //  FASE 5 · ESCUCHAR EL MATERIAL
+  // =================================================================
+  const lector = { partes: [], i: 0, activo: false, velocidad: Number(leerLocal('lector-velocidad')) || 1 };
+  const hayVoz = () => 'speechSynthesis' in window && typeof SpeechSynthesisUtterance !== 'undefined';
+  function vozEspanol() {
+    const v = speechSynthesis.getVoices();
+    return v.find((x) => /^es[-_]AR/i.test(x.lang)) || v.find((x) => /^es[-_](419|UY|CL|MX|US)/i.test(x.lang)) || v.find((x) => /^es/i.test(x.lang)) || null;
+  }
+  function detenerLectura() {
+    lector.activo = false; lector.partes = []; lector.i = 0;
+    if (hayVoz()) speechSynthesis.cancel();
+    const b = document.getElementById('btn-escuchar'); if (b) { b.textContent = 'Escuchar'; b.setAttribute('aria-pressed', 'false'); }
+    const d = document.getElementById('btn-detener'); if (d) d.hidden = true;
+  }
+  function partirTexto(t) {
+    const frases = t.replace(/\s*\n+\s*/g, '. ').replace(/\.\s*\./g, '.').split(/(?<=[.!?:;])\s+/);
+    const out = []; let acc = '';
+    frases.forEach((f) => { if ((acc + ' ' + f).length > 220) { if (acc) out.push(acc); acc = f; } else acc = acc ? acc + ' ' + f : f; });
+    if (acc) out.push(acc);
+    return out.filter((x) => /\w/.test(x));
+  }
+  function leerSiguiente() {
+    if (!lector.activo || lector.i >= lector.partes.length) return detenerLectura();
+    const u = new SpeechSynthesisUtterance(lector.partes[lector.i]);
+    u.lang = 'es-AR'; const v = vozEspanol(); if (v) u.voice = v;
+    u.rate = lector.velocidad;
+    u.onend = () => { lector.i++; leerSiguiente(); };
+    u.onerror = (e) => { if (e.error !== 'interrupted' && e.error !== 'canceled') { lector.i++; leerSiguiente(); } };
+    speechSynthesis.speak(u);
+  }
+  function activarLector() {
+    const b = document.getElementById('btn-escuchar');
+    if (!b) return;
+    if (!hayVoz()) { b.closest('.lector').hidden = true; return; }
+    const d = document.getElementById('btn-detener');
+    const sel = document.getElementById('sel-velocidad');
+    sel.value = String(lector.velocidad);
+    sel.onchange = () => {
+      lector.velocidad = Number(sel.value); guardarLocal('lector-velocidad', lector.velocidad);
+      if (lector.activo && !speechSynthesis.paused) { speechSynthesis.cancel(); setTimeout(leerSiguiente, 60); }
+    };
+    b.onclick = () => {
+      if (lector.activo && !speechSynthesis.paused) { speechSynthesis.pause(); b.textContent = 'Continuar'; return; }
+      if (lector.activo && speechSynthesis.paused) { speechSynthesis.resume(); b.textContent = 'Pausar'; return; }
+      const el = document.getElementById('material');
+      lector.partes = partirTexto(el ? el.innerText : '');
+      if (!lector.partes.length) return avisar('Este material no tiene texto para leer.', 'error');
+      lector.i = 0; lector.activo = true; speechSynthesis.cancel();
+      b.textContent = 'Pausar'; b.setAttribute('aria-pressed', 'true'); d.hidden = false;
+      leerSiguiente();
+    };
+    d.onclick = detenerLectura;
+  }
+
+  // =================================================================
+  //  FASE 5 · NOTAS PERSONALES
+  // =================================================================
+  function bloqueNota(nota) {
+    return `<details class="mis-notas" ${nota ? 'open' : ''}>
+      <summary>Mis notas de este material${nota ? ' <span class="chip chip-gris">Con nota</span>' : ''}</summary>
+      <textarea id="txt-nota" rows="5" maxlength="5000" placeholder="Anotá lo que quieras recordar. Solo vos lo ves.">${esc(nota?.texto || '')}</textarea>
+      <p class="nota"><span id="nota-estado">${nota?.pendiente ? 'Se guardará cuando vuelva internet.' : nota ? 'Guardada.' : 'Se guarda sola mientras escribís.'}</span>
+        No anotes datos reservados ni personales.</p>
+    </details>`;
+  }
+  function activarNota(materialId) {
+    const t = document.getElementById('txt-nota'); if (!t) return;
+    const e = document.getElementById('nota-estado');
+    let previo = t.value, reloj = null;
+    const guardar = async () => {
+      clearTimeout(reloj);
+      if (t.value === previo) return;
+      const v = t.value; e.textContent = 'Guardando…';
+      try {
+        const r = await API.guardarNota(materialId, v);
+        previo = v; e.textContent = r === 'pendiente' ? 'Sin conexión: se guardará cuando vuelva internet.' : 'Guardada.';
+      } catch (er) { e.textContent = 'No se pudo guardar: ' + er.message; }
+    };
+    t.oninput = () => { clearTimeout(reloj); e.textContent = 'Escribiendo…'; reloj = setTimeout(guardar, 1200); };
+    t.onblur = guardar;
+    window.addEventListener('hashchange', guardar, { once: true });
+  }
+
+  async function vistaNotas(slug) {
+    if (!requiereSesion()) return;
+    cargando();
+    const c = await API.curso(slug);
+    if (!c) return error(new Error('No encontramos ese curso.'));
+    const [mats, notas] = await Promise.all([API.materiales(c.id), API.misNotas()]);
+    const por = Object.fromEntries(notas.map((n) => [n.material_id, n]));
+    mats.sort((a, b) => a.modulos.orden - b.modulos.orden || a.orden - b.orden);
+    const con = mats.filter((m) => por[m.id]);
+    pintar(`<div class="envoltura angosta bloque">
+      <p class="volver"><a href="#/aula/${esc(slug)}">${esc(c.titulo)}</a></p>
+      <h1 class="titulo-grande">Mis notas</h1>
+      <p class="bajada">${esc(c.titulo)}</p>
+      ${con.length ? `<div class="acciones"><button class="boton" type="button" id="btn-notas-txt">Descargar (.txt)</button>
+        <button class="boton boton-claro" type="button" onclick="window.print()">Imprimir</button></div>
+        ${c.modulos.map((mo) => { const ms = con.filter((m) => m.modulo_id === mo.id); return ms.length ? `<section class="seccion-panel">
+          <h2 class="area-titulo">Módulo ${mo.orden}: ${esc(mo.titulo)}</h2>
+          ${ms.map((m) => `<article class="nota-tarjeta"><h3><a href="#/aula/${esc(slug)}/${m.id}">${esc(m.titulo)}</a></h3>
+            <p>${textoLibre(por[m.id].texto)}</p>${por[m.id].actualizada ? `<small>${fecha(por[m.id].actualizada)}</small>` : '<small>Pendiente de guardar</small>'}</article>`).join('')}
+        </section>` : ''; }).join('')}`
+      : '<div class="panel"><p>Todavía no tenés notas en este curso. Abrí «Mis notas de este material» debajo de cada lectura.</p></div>'}
+    </div>`);
+    const b = document.getElementById('btn-notas-txt');
+    if (b) b.onclick = () => {
+      const txt = [`${M.nombre} · Mis notas · ${c.titulo}`, ''].concat(...c.modulos.map((mo) => {
+        const ms = con.filter((m) => m.modulo_id === mo.id);
+        return ms.length ? [`== Módulo ${mo.orden}: ${mo.titulo}`, ...ms.flatMap((m) => [`-- ${m.titulo}`, por[m.id].texto, ''])] : [];
+      })).join('\r\n');
+      bajarArchivo(new Blob(['\ufeff' + txt], { type: 'text/plain;charset=utf-8' }), `Notas_${slug}.txt`);
+    };
+  }
+
+  // =================================================================
+  //  FASE 5 · EDITOR DEL BANCO DE PREGUNTAS
+  // =================================================================
+  async function vistaPreguntas(slug, editar) {
+    cargando();
+    const c = await API.curso(slug);
+    if (!c) return error(new Error('No encontramos ese curso.'));
+    const [pregs, uso] = await Promise.all([API.adminPreguntas(c.id), API.adminUsoPreguntas(c.id).catch(() => ({}))]);
+    const activas = pregs.filter((p) => p.activa !== false).length;
+    const formPregunta = (p) => {
+      const ops = p ? p.opciones.slice() : ['', '', '', ''];
+      return `<form class="panel formulario editor-pregunta" data-id="${p ? p.id : ''}">
+        <label class="campo"><span>Enunciado</span><textarea name="enunciado" rows="3" maxlength="1000" required>${esc(p?.enunciado || '')}</textarea></label>
+        <fieldset class="campo"><legend>Opciones <small>(marcá la correcta; de 2 a 6)</small></legend>
+          <ol class="editor-opciones">${ops.map((o, k) => `<li><input type="radio" name="correcta" value="${k}" ${p ? (k === p.correcta ? 'checked' : '') : k === 0 ? 'checked' : ''} aria-label="Correcta">
+            <input name="op" value="${esc(o)}" maxlength="400" placeholder="Opción ${k + 1}">
+            <button type="button" class="enlace-boton" data-quitar title="Quitar opción">Quitar</button></li>`).join('')}</ol>
+          <button type="button" class="enlace-boton" data-agregar>+ Agregar opción</button>
+        </fieldset>
+        <label class="check-visto"><input type="checkbox" name="activa" ${p?.activa === false ? '' : 'checked'}> Activa (entra en el sorteo del examen)</label>
+        <p class="form-error" role="alert"></p>
+        <div class="acciones"><button class="boton boton-senal" type="submit">Guardar</button>
+          <button class="boton boton-claro" type="button" data-cancelar>Cancelar</button></div>
+      </form>`;
+    };
+    pintar(`<div class="envoltura bloque angosta">
+      <p class="volver"><a href="#/curso/${esc(slug)}">${esc(c.titulo)}</a></p>
+      <h1 class="titulo-seccion">Preguntas del examen</h1>
+      <p class="nota">Banco de ${pregs.length} preguntas (${activas} activas). En cada intento el sistema sortea ${c.examen_preguntas || 0}
+        y mezcla las opciones. Duración ${c.examen_minutos || 0} min, nota mínima ${c.examen_nota_minima || 0} %,
+        ${c.examen_intentos || 0} intentos${c.requiere_proyecto ? ', con proyecto final' : ''}.</p>
+      ${activas < (c.examen_preguntas || 0) ? `<p class="aviso-bloque">Hay menos preguntas activas (${activas}) que las que sortea el examen (${c.examen_preguntas}). Cada examen va a tener ${activas}.</p>` : ''}
+      <p class="nota">Las preguntas que ya salieron en algún examen no se pueden borrar (se perdería el registro): desactivalas.</p>
+      <div class="acciones"><button class="boton" type="button" id="btn-nueva">+ Agregar pregunta</button></div>
+      <div id="nueva"></div>
+      <ol class="banco-preguntas">${pregs.map((p) => `
+        <li data-id="${p.id}" class="${p.activa === false ? 'inactiva' : ''}">
+          <p class="banco-enunciado">${esc(p.enunciado)} ${p.activa === false ? '<span class="chip chip-gris">Inactiva</span>' : ''}</p>
+          <ul>${p.opciones.map((o, k) => `<li class="${k === p.correcta ? 'correcta' : ''}">${esc(o)}${k === p.correcta ? ' <span class="chip chip-ok">Correcta</span>' : ''}</li>`).join('')}</ul>
+          <p class="banco-acciones"><small>${uso[p.id] ? `Salió en ${uso[p.id]} examen${uso[p.id] === 1 ? '' : 'es'}` : 'Todavía no salió'}</small>
+            <button type="button" class="enlace-boton" data-editar>Editar</button>
+            <button type="button" class="enlace-boton" data-activar>${p.activa === false ? 'Activar' : 'Desactivar'}</button>
+            ${uso[p.id] ? '' : '<button type="button" class="enlace-boton peligro" data-borrar>Borrar</button>'}</p>
+        </li>`).join('')}
+      </ol>
+    </div>`);
+    const recargar = () => vistaPreguntas(slug);
+    const activarForm = (f, p) => {
+      const lista = f.querySelector('.editor-opciones');
+      const renumerar = () => lista.querySelectorAll('li').forEach((li, k) => { li.querySelector('[type=radio]').value = k; li.querySelector('[name=op]').placeholder = `Opción ${k + 1}`; });
+      f.querySelector('[data-agregar]').onclick = () => {
+        if (lista.children.length >= 6) return avisar('Hasta 6 opciones.', 'error');
+        const li = lista.lastElementChild.cloneNode(true);
+        li.querySelector('[name=op]').value = ''; li.querySelector('[type=radio]').checked = false;
+        lista.appendChild(li); renumerar(); enganchar();
+      };
+      const enganchar = () => lista.querySelectorAll('[data-quitar]').forEach((b) => { b.onclick = () => {
+        if (lista.children.length <= 2) return avisar('Mínimo 2 opciones.', 'error');
+        b.closest('li').remove(); renumerar();
+        if (!lista.querySelector('[type=radio]:checked')) lista.querySelector('[type=radio]').checked = true;
+      }; });
+      enganchar();
+      f.querySelector('[data-cancelar]').onclick = recargar;
+      f.onsubmit = (ev) => { ev.preventDefault(); enviar(f, async (d) => {
+        const ops = [...f.querySelectorAll('[name=op]')].map((x) => x.value.trim());
+        const enunciado = (d.get('enunciado') || '').trim();
+        if (enunciado.length < 5) throw new Error('Escribí el enunciado.');
+        if (ops.some((o) => !o)) throw new Error('Completá todas las opciones o quitá las vacías.');
+        if (new Set(ops.map((o) => o.toLowerCase())).size !== ops.length) throw new Error('Hay opciones repetidas.');
+        const cor = Number(d.get('correcta'));
+        if (!(cor >= 0 && cor < ops.length)) throw new Error('Marcá cuál es la correcta.');
+        if (p && uso[p.id] && p.correcta !== cor && !confirm('Esta pregunta ya salió en exámenes. Cambiar la respuesta correcta no modifica las notas ya puestas. ¿Seguir?')) return;
+        await API.adminGuardarPregunta({ id: p?.id, curso_id: c.id, enunciado, opciones: ops, correcta: cor, activa: f.activa.checked });
+        avisar('Pregunta guardada.'); recargar();
+      }); };
+    };
+    document.getElementById('btn-nueva').onclick = () => {
+      const cont = document.getElementById('nueva'); cont.innerHTML = formPregunta(null);
+      activarForm(cont.querySelector('form'), null); cont.querySelector('textarea').focus();
+    };
+    $main.querySelectorAll('.banco-preguntas > li').forEach((li) => {
+      const p = pregs.find((x) => x.id === li.dataset.id);
+      li.querySelector('[data-editar]').onclick = () => { li.innerHTML = formPregunta(p); activarForm(li.querySelector('form'), p); };
+      li.querySelector('[data-activar]').onclick = async () => {
+        try { await API.adminGuardarPregunta({ ...p, activa: p.activa === false }); recargar(); } catch (e) { avisar(e.message, 'error'); }
+      };
+      const bb = li.querySelector('[data-borrar]');
+      if (bb) bb.onclick = async () => {
+        if (!confirm('¿Borrar esta pregunta? No se puede deshacer.')) return;
+        try { await API.adminBorrarPregunta(p.id); avisar('Pregunta borrada.'); recargar(); } catch (e) { avisar(e.message, 'error'); }
+      };
+    });
+    if (editar) $main.querySelector(`[data-id="${editar}"] [data-editar]`)?.click();
   }
 
   // ---------- Panel de administración ----------
@@ -1569,39 +2364,22 @@
   }
   const chipEstado = (t) => `<span class="chip ${t === 'Vigente' ? 'chip-ok' : t === 'Pendiente' ? 'chip-pendiente' : 'chip-vencido'}">${t}</span>`;
 
-  async function vistaPreguntas(slug) {
-    cargando();
-    const c = await API.curso(slug);
-    if (!c) return error(new Error('No encontramos ese curso.'));
-    const pregs = await API.adminPreguntas(c.id);
-    pintar(`<div class="envoltura bloque angosta">
-      <p class="volver"><a href="#/curso/${esc(slug)}">${esc(c.titulo)}</a></p>
-      <h1 class="titulo-seccion">Preguntas del examen</h1>
-      <p class="nota">Banco de ${pregs.length} preguntas. En cada intento el sistema sortea ${c.examen_preguntas || 0}
-        y mezcla las opciones. Duración ${c.examen_minutos || 0} min, nota mínima ${c.examen_nota_minima || 0} %,
-        ${c.examen_intentos || 0} intentos${c.requiere_proyecto ? ', con proyecto final' : ''}. La respuesta correcta está marcada.</p>
-      <ol class="banco-preguntas">${pregs.map((p) => `
-        <li><p class="banco-enunciado">${esc(p.enunciado)}</p>
-          <ul>${p.opciones.map((o, k) => `<li class="${k === p.correcta ? 'correcta' : ''}">${esc(o)}${k === p.correcta ? ' <span class="chip chip-ok">Correcta</span>' : ''}</li>`).join('')}</ul>
-        </li>`).join('')}
-      </ol>
-      <p class="nota">Para cambiar preguntas: Supabase → Table Editor → tabla <strong>preguntas</strong> (la correcta es la posición indicada en «correcta», empezando en 0).</p>
-    </div>`);
-  }
-
   async function vistaAdmin(seccion, id) {
     if (!requiereSesion()) return;
     if (!estado.perfil?.es_admin) return error(new Error('Esta sección es solo para el responsable de los cursos.'));
     if (seccion === 'alumno') return vistaFicha(id);
     if (seccion === 'preguntas') return vistaPreguntas(id);
+    if (seccion === 'informe' && admin.filas.length) return pintarInforme();
     cargando();
     const [insc, prog, mats, intentos, certs, cursos, perfiles, pend, extra] = await Promise.all([
       API.adminInscripciones(), API.adminProgreso(), API.adminTotalMateriales(),
       API.adminIntentos(), API.adminCertificados(), API.cursos(), API.adminPerfiles(),
       API.adminPendientes().catch(() => null),
-      seccion === 'consultas' ? API.adminConsultas() : seccion === 'opiniones' ? API.adminEncuestas() : null,
+      seccion === 'consultas' ? API.adminConsultas() : seccion === 'opiniones' ? Promise.all([API.adminEncuestas(), API.adminImpacto().catch(() => [])])
+        : seccion === 'entregas' ? API.adminEntregas() : null,
     ]);
     admin.consPend = pend ? pend.consultas || 0 : 0;
+    admin.pend = pend || {};
     const cursoPor = Object.fromEntries(cursos.map((c) => [c.id, c]));
     const totalPorCurso = {};
     mats.filter((m) => m.tipo !== 'video').forEach((m) => { const k = m.modulos.curso_id; totalPorCurso[k] = (totalPorCurso[k] || 0) + 1; });
@@ -1638,10 +2416,14 @@
     admin.certs = certs; admin.perfiles = perfiles; admin.cursos = cursos;
     admin.confirmar = null;
     if (seccion === 'consultas') return pintarConsultasAdmin(extra || []);
-    if (seccion === 'opiniones') return pintarOpiniones(extra || []);
+    if (seccion === 'opiniones') return pintarOpiniones(extra ? extra[0] : [], extra ? extra[1] : []);
+    if (seccion === 'entregas') return pintarEntregasAdmin(extra || []);
+    if (seccion === 'informe') return pintarInforme();
+    if (seccion === 'copia') return pintarCopia();
     ({ inscripciones: pintarAdmin, seguimiento: pintarSeguimiento, certificados: pintarCertificadosAdmin }[seccion] || pintarSolicitudes)();
   }
 
+  const copiaVieja = () => { const p = admin.pend || {}; return !p.ultima_copia || haceDias(p.ultima_copia) > 30; };
   function pestanasAdmin(activa) {
     const pendCuentas = admin.perfiles.filter((p) => p.estado === 'pendiente').length;
     const pendInsc = admin.filas.filter((f) => estadoInsc(f) === 'pendiente').length;
@@ -1654,7 +2436,10 @@
       ${tab('seg', '#/admin/seguimiento', 'Seguimiento', 0)}
       ${tab('cert', '#/admin/certificados', 'Certificados', pendCert)}
       ${tab('cons', '#/admin/consultas', 'Consultas', admin.consPend || 0)}
+      ${tab('ent', '#/admin/entregas', 'Proyectos', (admin.pend && admin.pend.entregas) || 0)}
       ${tab('opi', '#/admin/opiniones', 'Opiniones', 0)}
+      ${tab('inf', '#/admin/informe', 'Informe', 0)}
+      ${tab('copia', '#/admin/copia', 'Copia', copiaVieja() ? '!' : 0)}
     </nav>`;
   }
 
@@ -2154,6 +2939,7 @@
   // =================================================================
   async function enrutar() {
     detenerReloj();
+    detenerLectura();
     pintarNav();
     if (!API.configurado) return vistaSinConfigurar();
     const [ruta, query] = (location.hash.slice(1) || '/').split('?');
@@ -2177,6 +2963,9 @@
         case 'repaso': return await vistaRepaso(p[1]);
         case 'opinar': return await vistaOpinar(p[1]);
         case 'consultas': return await vistaConsultas(p[1], query);
+        case 'proyecto': return await vistaProyecto(p[1]);
+        case 'impacto': return await vistaImpacto(p[1]);
+        case 'notas': return await vistaNotas(p[1]);
         default: return error(new Error('Esa página no existe.'));
       }
     } catch (e) { error(e); }
