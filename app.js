@@ -26,6 +26,12 @@
          El responsable revisa cada registro antes de habilitarlo. Cuando la apruebe vas a poder pedir la inscripción a los cursos.</p></div>`;
   }
   const ir = (ruta) => { location.hash = ruta; };
+  // Los enlaces externos de las lecturas (fuentes, ayuda oficial) se abren en otra pestaña
+  DOMPurify.addHook('afterSanitizeAttributes', (n) => {
+    if (n.tagName === 'A' && /^https?:/i.test(n.getAttribute('href') || '')) {
+      n.setAttribute('target', '_blank'); n.setAttribute('rel', 'noopener noreferrer');
+    }
+  });
   const md = (texto) => DOMPurify.sanitize(marked.parse(texto || ''));
   const nombreCompleto = (p) => [p.grado, p.nombre, p.apellido].filter(Boolean).join(' ');
 
@@ -517,7 +523,7 @@
         <article class="aula-contenido">
           <p class="aula-ubicacion">Módulo ${actual.modulos.orden}: ${esc(actual.modulos.titulo)}</p>
           <h1 class="titulo-grande">${esc(actual.titulo)}</h1>
-          <p class="aula-minutos">${actual.minutos} minutos aprox.</p>
+          <p class="aula-minutos">${actual.tipo === 'video' && !actual.minutos ? 'Video complementario: se mira en YouTube' : `${actual.minutos} minutos aprox.`}</p>
           <div id="material">${renderMaterial(actual)}</div>
           <div class="aula-pie">
             <label class="check-visto">
@@ -560,11 +566,14 @@
     }
     if (m.tipo === 'video') {
       const yt = /(?:youtube\.com\/watch\?v=|youtu\.be\/|youtube\.com\/embed\/)([\w-]{11})/.exec(m.url || '');
+      const guia = m.contenido ? `<div class="texto lectura video-guia">${md(m.contenido)}</div>` : '';
+      const abrir = `<p class="video-abrir">¿No se ve el video? <a href="${esc(m.url)}" target="_blank" rel="noopener">Abrilo directamente en YouTube</a>.</p>`;
       if (yt) {
-        return `<div class="video"><iframe src="https://www.youtube-nocookie.com/embed/${yt[1]}" title="${esc(m.titulo)}"
-          allow="accelerometer; encrypted-media; picture-in-picture; fullscreen" allowfullscreen loading="lazy"></iframe></div>`;
+        return `${guia}<div class="video"><iframe src="https://www.youtube-nocookie.com/embed/${yt[1]}" title="${esc(m.titulo)}"
+          allow="accelerometer; encrypted-media; picture-in-picture; fullscreen" allowfullscreen loading="lazy"
+          referrerpolicy="strict-origin-when-cross-origin"></iframe></div>${abrir}`;
       }
-      return `<div class="recurso"><a class="boton" href="${esc(m.url)}" target="_blank" rel="noopener">Ver el video</a></div>`;
+      return `${guia}<div class="recurso"><a class="boton" href="${esc(m.url)}" target="_blank" rel="noopener">Ver el video</a></div>`;
     }
     if (m.tipo === 'archivo') {
       const t = tipoArchivo(m.ruta_archivo);
