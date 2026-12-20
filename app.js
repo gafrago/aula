@@ -95,12 +95,13 @@
     const nav = document.getElementById('nav');
     if (!API.configurado) { nav.innerHTML = ''; return; }
     if (!estado.sesion) {
-      nav.innerHTML = `<a href="#/ingresar">Ingresar</a><a class="nav-cta" href="#/registro">Crear cuenta</a>`;
+      nav.innerHTML = `<a href="#/rutas">Rutas</a><a href="#/ingresar">Ingresar</a><a class="nav-cta" href="#/registro">Crear cuenta</a>`;
       return;
     }
     nav.innerHTML = `
       <a href="#/mis-cursos">Mis cursos</a>
-      <a href="#/certificados">Certificados</a>
+      <a href="#/rutas">Rutas</a>
+      <a href="#/certificados">Logros</a>
       ${estado.perfil?.es_admin ? '<a href="#/admin" class="nav-panel">Panel <span class="nav-contador" id="nav-pend" hidden></span></a>' : ''}
       <a href="#/perfil">Mi perfil</a>
       <button class="nav-salir" type="button" id="btn-salir">Salir</button>`;
@@ -111,11 +112,11 @@
   async function actualizarContador() {
     try {
       const p = await API.adminPendientes();
-      const n = p ? p.cuentas + p.inscripciones : 0;
+      const n = p ? p.cuentas + p.inscripciones + (p.consultas || 0) : 0;
       const el = document.getElementById('nav-pend');
       if (!el) return;
       el.textContent = n; el.hidden = !n;
-      el.setAttribute('aria-label', `${n} solicitudes pendientes`);
+      el.setAttribute('aria-label', `${n} pendientes (solicitudes y consultas)`);
     } catch (_) { /* sin contador */ }
   }
 
@@ -144,12 +145,14 @@
     cargando();
     const uid = estado.sesion?.user?.id;
     const esAdmin = !!estado.perfil?.es_admin;
-    const [cursos, insc, prog, pend] = await Promise.all([
+    const [cursos, insc, prog, pend, rutas] = await Promise.all([
       API.cursos(),
       uid ? API.misInscripciones() : Promise.resolve([]),
       uid && !esAdmin ? API.progreso(uid).catch(() => []) : Promise.resolve([]),
       esAdmin ? API.adminPendientes().catch(() => null) : Promise.resolve(null),
+      API.rutas().catch(() => []),
     ]);
+    const recs = await recordatorios(cursos, insc).catch(() => []);
     const porCurso = Object.fromEntries(insc.map((i) => [i.curso_id, i]));
     const AREAS = C.AREAS || [];
     const posArea = (a) => (AREAS.indexOf(a) + 1) || 999;
@@ -162,7 +165,7 @@
       g.cursos.push(c);
     });
     const filaCurso = (c) => `
-          <article class="curso-fila" data-buscar="${esc((c.titulo + ' ' + (c.subtitulo || '')).toLowerCase())}">
+          <article class="curso-fila" data-buscar="${esc(normalizar([c.titulo, c.subtitulo, c.area, c.nivel, textoPlano(c.descripcion), ...(c.modulos || []).map((m) => m.titulo + ' ' + (m.resumen || ''))].join(' ')))}">
             <div>
               <h3><a href="#/curso/${esc(c.slug)}">${esc(c.titulo)}</a></h3>
               <p>${esc(c.subtitulo)}</p>
@@ -257,12 +260,14 @@
     }
 
     const nPend = pend ? (pend.cuentas || 0) + (pend.inscripciones || 0) : 0;
+    const nCons = pend ? pend.consultas || 0 : 0;
     const avisoAdmin = esAdmin ? `
-      <div class="envoltura"><div class="aviso-admin ${nPend ? 'hay' : ''}">
+      <div class="envoltura"><div class="aviso-admin ${nPend || nCons ? 'hay' : ''}">
         ${nPend ? `<strong>${nPend} solicitud${nPend === 1 ? '' : 'es'} pendiente${nPend === 1 ? '' : 's'}</strong>
           (${pend.cuentas || 0} de cuenta y ${pend.inscripciones || 0} de inscripción).`
         : 'No hay solicitudes pendientes.'}
-        <a class="boton boton-chico" href="#/admin">Ir al Panel</a>
+        ${nCons ? ` <strong>${nCons} consulta${nCons === 1 ? '' : 's'} sin responder.</strong>` : ''}
+        <a class="boton boton-chico" href="${nPend || !nCons ? '#/admin' : '#/admin/consultas'}">Ir al Panel</a>
       </div></div>` : '';
     const dest = C.DESTACADO && cursos.find((c) => c.slug === C.DESTACADO);
     const franja = dest ? `
@@ -272,7 +277,7 @@
         ${botonCurso(dest, porCurso[dest.id])}
       </div></div>` : '';
 
-    pintar(`${avisoCuenta()}${portada}${avisoAdmin}${franja}
+    pintar(`${avisoCuenta()}${portada}${bloqueRecordatorios(recs)}${avisoAdmin}${franja}
 
       <section class="envoltura bloque" id="catalogo">
         <h2 class="titulo-seccion">Cursos disponibles</h2>
@@ -282,7 +287,7 @@
             <button type="button" class="filtro-area activo" data-area="">Todos <span>${cursos.length}</span></button>
             ${grupos.length > 1 ? grupos.map((g) => `<button type="button" class="filtro-area" data-area="${esc(g.area)}">${esc(g.area)} <span>${g.cursos.length}</span></button>`).join('') : ''}
           </div>
-          <input type="search" class="catalogo-buscar" placeholder="Buscar un curso…" aria-label="Buscar un curso">
+          <input type="search" class="catalogo-buscar" placeholder="Buscar por tema: tabla dinámica, phishing, oratoria…" aria-label="Buscar un curso por tema">
         </div>
         ${grupos.map((g) => `
         <div class="catalogo-grupo" data-area="${esc(g.area)}">
@@ -292,6 +297,8 @@
         <p class="catalogo-vacio" hidden>No hay cursos que coincidan con la búsqueda.</p>`
         : '<p>Todavía no hay cursos publicados.</p>'}
       </section>
+
+      ${bloqueRutasInicio(rutas, cursos)}
 
       <section class="envoltura bloque responsable">
         <div class="responsable-sello"><svg class="logo-g" viewBox="0 0 120 120" aria-hidden="true" focusable="false"><path d="M98 36 L76 14 H44 L18 40 V80 L44 106 H76 L100 82 V64 H68" fill="none" stroke="currentColor" stroke-width="13" stroke-linejoin="miter" stroke-linecap="square"/><polygon points="56,45 71,60 56,75 41,60" fill="#F5C400"/></svg></div>
@@ -313,7 +320,7 @@
     if (!buscador) return;
     let area = '';
     const filtrar = () => {
-      const q = buscador.value.trim().toLowerCase();
+      const q = normalizar(buscador.value.trim());
       let visibles = 0;
       document.querySelectorAll('.catalogo-grupo').forEach((g) => {
         let enGrupo = 0;
@@ -355,6 +362,7 @@
     cargando();
     const c = await API.curso(slug);
     if (!c) return error(new Error('No encontramos ese curso.'));
+    const enRutas = (await API.rutas().catch(() => [])).filter((r) => (r.ruta_cursos || []).some((rc) => rc.curso_id === c.id));
     let insc = null;
     if (estado.sesion) insc = (await API.misInscripciones()).find((i) => i.curso_id === c.id) || null;
 
@@ -406,6 +414,7 @@
               <div><dt>Acceso</dt><dd>${c.duracion_dias} días</dd></div>
             </dl>
             <div class="lateral-accion">${accion}</div>
+            ${enRutas.length ? `<p class="lateral-rutas">Forma parte de la ruta ${enRutas.map((r) => `<a href="#/rutas">${esc(r.titulo)}</a>`).join(' y de ')}.</p>` : ''}
             <p class="lateral-firma">Responsable: ${esc(M.responsable)}</p>
           </div>
         </aside>
@@ -498,6 +507,12 @@
             <div class="progreso-barra" style="width:${pct}%"></div>
           </div>
           <p class="progreso-texto">${pct}% completado${insc ? `, acceso hasta el ${fecha(insc.vence_en)}` : ''}</p>
+          <div class="aula-busqueda">
+            <input type="search" id="aula-buscar" placeholder="Buscar en este curso…" aria-label="Buscar en el material de este curso" autocomplete="off">
+            <ul class="aula-resultados" id="aula-resultados" hidden></ul>
+          </div>
+          <p class="aula-extras"><a href="#/consultas/${esc(slug)}">Consultas del curso</a>
+            <button type="button" class="enlace-boton" id="btn-offline">Guardar para usar sin conexión</button></p>
           <ol class="ruta ruta-aula">
             ${c.modulos.map((mo) => `
               <li class="wp ${modsCompletos.has(mo.id) ? 'wp-hecho' : ''} ${actual.modulo_id === mo.id ? 'wp-actual' : ''}">
@@ -531,6 +546,7 @@
               <input type="checkbox" id="chk-visto" ${vistos.has(actual.id) ? 'checked' : ''}>
               Marcar como visto
             </label>
+            <a class="aula-consultar" href="#/consultas/${esc(slug)}?material=${actual.id}">¿Una duda sobre este material? Consultá</a>
             <div class="aula-nav">
               ${ant ? `<a class="boton boton-claro" href="#/aula/${esc(slug)}/${ant.id}">Anterior</a>` : ''}
               ${sig ? `<a class="boton boton-senal" href="#/aula/${esc(slug)}/${sig.id}" id="btn-sig">Siguiente</a>`
@@ -557,6 +573,11 @@
     }
     const btnArchivo = document.getElementById('btn-archivo');
     if (btnArchivo) btnArchivo.onclick = () => abrirArchivo(actual.ruta_archivo);
+    activarBuscadorAula(slug, mats);
+    document.getElementById('btn-offline').onclick = async (ev) => {
+      try { await API.guardarParaSinConexion(slug); avisar('Listo: este curso quedó guardado en este dispositivo. Los videos y archivos necesitan internet.'); ev.target.textContent = 'Guardado en este dispositivo'; }
+      catch (e) { avisar(e.message, 'error'); }
+    };
   }
 
   function renderMaterial(m) {
@@ -637,7 +658,11 @@
           ${ex.certificado.estado === 'pendiente' ? textoPendiente() :
             `<p>Tu certificado está listo.</p>
              <div class="acciones"><a class="boton boton-senal" href="#/certificados">Ver mis certificados</a></div>`}
-        </div></div>`);
+        </div>
+        ${await (async () => { const e = (await API.misEncuestas().catch(() => [])).find((x) => x.curso_id === c.id); return e ? '' : formEncuesta(c, null); })()}
+        </div>`);
+      activarEncuesta(c);
+      return;
     }
 
     const filas = [
@@ -790,7 +815,9 @@
           : `<p>Repasá el material, en especial las autoevaluaciones de cada módulo, y volvé a intentarlo.</p>
              <div class="acciones"><a class="boton" href="#/examen/${esc(c.slug)}">Ver intentos disponibles</a>
              <a class="boton boton-claro" href="#/aula/${esc(c.slug)}">Volver al material</a></div>`}
-      </div></div>`);
+      </div>
+      ${r.aprobado ? formEncuesta(c, null) : ''}</div>`);
+    if (r.aprobado) activarEncuesta(c);
     const b = document.getElementById('btn-cert');
     if (b) b.onclick = async () => {
       const lista = await API.misCertificados();
@@ -820,32 +847,74 @@
   async function vistaCertificados() {
     if (!requiereSesion()) return;
     cargando();
-    const lista = await API.misCertificados();
-    pintar(`<div class="envoltura angosta bloque">
-      <h1 class="titulo-grande">Mis certificados</h1>
-      ${lista.length ? `<div class="lista-cursos">${lista.map((k) => `
-        <article class="curso-fila cert-fila">
-          <div>
-            <h3>${esc(k.curso_titulo)}</h3>
-            <p class="curso-meta">${k.estado === 'pendiente'
-              ? 'Examen aprobado. Certificado en revisión del proyecto final'
-              : `Emitido el ${fecha(k.emitido_en)} · Código <strong>${esc(k.codigo)}</strong> · ${k.carga_horaria} h`}</p>
-          </div>
-          ${k.estado === 'pendiente' ? '<span class="chip chip-pendiente">En revisión</span>' : `
-          <div class="cert-acciones">
-            <button class="boton boton-senal" type="button" data-pdf="${k.id}">Descargar PDF</button>
-            <button class="boton boton-claro" type="button" data-copiar="${esc(k.codigo)}">Copiar enlace de verificación</button>
-          </div>`}
-        </article>`).join('')}</div>`
-      : `<div class="panel"><p>Todavía no tenés certificados. Se obtienen aprobando el examen final de cada curso.</p>
-         <a class="boton boton-senal" href="#/mis-cursos">Ir a mis cursos</a></div>`}
+    const [lista, certsRuta, reps, encs, rutas, cursos] = await Promise.all([
+      API.misCertificados(), API.misCertificadosRuta().catch(() => []), API.misRepasos().catch(() => []),
+      API.misEncuestas().catch(() => []), API.rutas().catch(() => []), API.cursos().catch(() => []),
+    ]);
+    const emitidos = lista.filter((k) => k.estado === 'emitido');
+    const rutasEnCurso = armarRutas(rutas, cursos, lista, certsRuta).filter((x) => x.aprobados > 0 && !x.certificado);
+    const opinadas = new Set(encs.map((e) => e.curso_id));
+    const tarjetaInsignia = (svg, titulo, codigo, sub) => `<figure class="insignia-tarjeta">
+        ${svg}<figcaption><strong>${esc(titulo)}</strong><small>${esc(sub)}</small>
+        <span class="insignia-acciones"><button type="button" class="enlace-boton" data-copiar="${esc(codigo)}">Copiar enlace</button>
+        <button type="button" class="enlace-boton" data-png="${esc(codigo)}">Descargar imagen</button></span></figcaption></figure>`;
+    pintar(`<div class="envoltura bloque">
+      <h1 class="titulo-grande">Mis logros</h1>
+      ${emitidos.length || certsRuta.length ? `
+      <section class="seccion-panel">
+        <h2 class="titulo-seccion">Insignias</h2>
+        <p class="nota">Cada insignia tiene su enlace de verificación: podés compartirla o descargarla como imagen.</p>
+        <div class="insignias">
+          ${certsRuta.map((k) => tarjetaInsignia(insignia(k.ruta_titulo, { ruta: true }), 'Ruta: ' + k.ruta_titulo, k.codigo, fecha(k.emitido_en))).join('')}
+          ${emitidos.map((k) => tarjetaInsignia(insignia(k.curso_titulo, { area: k.cursos?.area }), k.curso_titulo, k.codigo, fecha(k.emitido_en))).join('')}
+        </div>
+      </section>` : ''}
+      ${rutasEnCurso.length ? `<section class="seccion-panel"><h2 class="titulo-seccion">Rutas en marcha</h2>
+        <ul class="lista-simple">${rutasEnCurso.map((x) => `<li><a href="#/rutas">${esc(x.r.titulo)}</a>: ${x.aprobados} de ${x.total} cursos aprobados</li>`).join('')}</ul></section>` : ''}
+      ${reps.length ? `<section class="seccion-panel"><h2 class="titulo-seccion">Repasos</h2>
+        <p class="nota">A la semana y al mes de aprobar, 5 preguntas para no olvidar lo aprendido. No cambian tu nota.</p>
+        <div class="tabla-envoltura"><table class="tabla tabla-compacta"><thead><tr><th>Curso</th><th>Repaso</th><th>Estado</th></tr></thead><tbody>
+        ${reps.map((r) => `<tr><td>${esc(r.curso)}</td><td>${r.numero === 1 ? 'De la semana' : 'Del mes'}</td>
+          <td>${r.hecho_en ? `Hecho: ${r.correctas} de ${r.total}` : repasoListo(r) ? `<a class="boton-chico boton-chico-ok" href="#/repaso/${r.id}">Hacer ahora</a>` : `Desde el ${fecha(r.disponible_en)}`}</td></tr>`).join('')}
+        </tbody></table></div></section>` : ''}
+      <section class="seccion-panel">
+        <h2 class="titulo-seccion">Certificados</h2>
+        ${lista.length || certsRuta.length ? `<div class="lista-cursos">
+          ${certsRuta.map((k) => `<article class="curso-fila cert-fila">
+            <div><h3>Ruta: ${esc(k.ruta_titulo)}</h3>
+              <p class="curso-meta">Emitido el ${fecha(k.emitido_en)} · Código <strong>${esc(k.codigo)}</strong> · ${k.carga_horaria} h</p></div>
+            <div class="cert-acciones"><button class="boton boton-senal" type="button" data-pdf-ruta="${k.id}">Descargar PDF</button>
+              <button class="boton boton-claro" type="button" data-copiar="${esc(k.codigo)}">Copiar enlace de verificación</button></div>
+          </article>`).join('')}
+          ${lista.map((k) => `<article class="curso-fila cert-fila">
+            <div>
+              <h3>${esc(k.curso_titulo)}</h3>
+              <p class="curso-meta">${k.estado === 'pendiente'
+                ? 'Examen aprobado. Certificado en revisión del proyecto final'
+                : `Emitido el ${fecha(k.emitido_en)} · Código <strong>${esc(k.codigo)}</strong> · ${k.carga_horaria} h`}
+                ${!opinadas.has(k.curso_id) && k.cursos?.slug ? ` · <a href="#/opinar/${esc(k.cursos.slug)}">Dar mi opinión</a>` : ''}</p>
+            </div>
+            ${k.estado === 'pendiente' ? '<span class="chip chip-pendiente">En revisión</span>' : `
+            <div class="cert-acciones">
+              <button class="boton boton-senal" type="button" data-pdf="${k.id}">Descargar PDF</button>
+              <button class="boton boton-claro" type="button" data-copiar="${esc(k.codigo)}">Copiar enlace de verificación</button>
+            </div>`}
+          </article>`).join('')}</div>`
+        : `<div class="panel"><p>Todavía no tenés certificados. Se obtienen aprobando el examen final de cada curso.</p>
+           <a class="boton boton-senal" href="#/mis-cursos">Ir a mis cursos</a></div>`}
+      </section>
     </div>`);
     $main.querySelectorAll('[data-pdf]').forEach((b) => b.onclick = () => descargarCertificado(lista.find((k) => k.id === b.dataset.pdf), b));
+    $main.querySelectorAll('[data-pdf-ruta]').forEach((b) => b.onclick = () => descargarCertificadoRuta(certsRuta.find((k) => k.id === b.dataset.pdfRuta), b));
     $main.querySelectorAll('[data-copiar]').forEach((b) => b.onclick = async () => {
       try { await navigator.clipboard.writeText(urlVerificacion(b.dataset.copiar)); avisar('Enlace copiado.'); }
       catch (_) { avisar(urlVerificacion(b.dataset.copiar)); }
     });
-    if (lista.some((k) => k.estado === 'emitido')) Certificado.preparar().catch(() => {});
+    $main.querySelectorAll('[data-png]').forEach((b) => b.onclick = () => {
+      const fig = b.closest('.insignia-tarjeta');
+      descargarInsignia(fig.querySelector('svg').outerHTML, fig.querySelector('strong').textContent);
+    });
+    if (lista.some((k) => k.estado === 'emitido') || certsRuta.length) Certificado.preparar().catch(() => {});
   }
 
   async function vistaVerificar(codigo) {
@@ -873,11 +942,14 @@
         return;
       }
       const valido = v.estado === 'emitido';
+      const esRuta = v.tipo === 'ruta';
       $r.innerHTML = `<div class="panel verif ${valido ? 'verif-ok' : 'verif-no'}">
-        <p class="verif-estado">${valido ? 'Certificado válido' : 'Certificado anulado'}</p>
+        ${valido ? `<div class="verif-insignia">${insignia(v.curso, { ruta: esRuta, area: v.area, tam: 96 })}</div>` : ''}
+        <p class="verif-estado">${valido ? (esRuta ? 'Certificado de ruta válido' : 'Certificado válido') : 'Certificado anulado'}</p>
         <dl class="verif-datos">
           <div><dt>Otorgado a</dt><dd>${esc(v.nombre)}</dd></div>
-          <div><dt>Curso</dt><dd>${esc(v.curso)}</dd></div>
+          <div><dt>${esRuta ? 'Ruta de formación' : 'Curso'}</dt><dd>${esc(v.curso.replace(/^Ruta: /, ''))}</dd></div>
+          ${esRuta && v.cursos ? `<div><dt>Cursos aprobados</dt><dd>${v.cursos.map((x) => esc(x.titulo)).join(' · ')}</dd></div>` : ''}
           <div><dt>Carga horaria</dt><dd>${v.carga_horaria} horas</dd></div>
           <div><dt>Fecha de emisión</dt><dd>${v.emitido_en ? fecha(v.emitido_en) : '—'}</dd></div>
           <div><dt>Código</dt><dd>${esc(v.codigo)}</dd></div>
@@ -902,8 +974,13 @@
     const detalle = (i) => estadoInsc(i) === 'pendiente' ? 'Esperando la aprobación del responsable'
       : estadoInsc(i) === 'rechazada' ? 'La solicitud no fue aprobada'
       : vigente(i) ? `Acceso hasta el ${fecha(i.vence_en)}` : 'Acceso vencido';
+    const vigentes = insc.filter(vigente);
     pintar(`${avisoCuenta()}<div class="envoltura bloque angosta">
       <h1 class="titulo-grande">Mis cursos</h1>
+      ${vigentes.length ? `<div class="panel offline-panel"><p><strong>¿Vas a estar sin internet?</strong> Guardá tus cursos en este dispositivo
+        para leer el material sin conexión. Lo que marques como visto se envía solo cuando vuelve la señal.
+        Los videos, los archivos y el examen necesitan internet.</p>
+        <button class="boton boton-claro" type="button" id="btn-guardar-todo">Guardar mis ${vigentes.length} curso${vigentes.length === 1 ? '' : 's'} en este dispositivo</button></div>` : ''}
       ${insc.length ? `<div class="lista-cursos">${insc.map((i) => `
         <article class="curso-fila">
           <div>
@@ -915,6 +992,14 @@
       : `<div class="panel"><p>Todavía no te inscribiste en ningún curso.</p>
           <a class="boton boton-senal" href="#/">Ver cursos disponibles</a></div>`}
     </div>`);
+    const bg = document.getElementById('btn-guardar-todo');
+    if (bg) bg.onclick = async () => {
+      bg.disabled = true; let n = 0;
+      for (const i of vigentes) { bg.textContent = `Guardando ${n + 1} de ${vigentes.length}…`; try { await API.guardarParaSinConexion(i.cursos.slug); n++; } catch (_) { /* sigue con los demás */ } }
+      await API.progreso(estado.sesion.user.id).catch(() => {});
+      bg.textContent = `Listo: ${n} curso${n === 1 ? '' : 's'} guardado${n === 1 ? '' : 's'}`;
+      avisar('Tus cursos quedaron guardados en este dispositivo.');
+    };
   }
 
   // ---------- Formularios de cuenta ----------
@@ -1034,6 +1119,437 @@
     }); };
   }
 
+  // =================================================================
+  //  INSIGNIAS
+  // =================================================================
+  const COLORES_AREA = ['#2E6F95', '#1F7A5A', '#0F2B40', '#6B4FA0', '#A3562B', '#3C6E2F', '#7A2E3A', '#4A5A68', '#8A6D1E'];
+  const colorArea = (area) => { const k = (C.AREAS || []).indexOf(area); return k < 0 ? '#4A5A68' : COLORES_AREA[k % COLORES_AREA.length]; };
+  // Texto corto para el centro de la insignia: "Excel 2", "Correo", "IA 1"…
+  const corto = (titulo) => {
+    const t = String(titulo || '').replace(/^Ruta:\s*/, '');
+    const pre = t.split('·')[0].trim();
+    if (pre !== t.trim() && pre.length <= 16) return pre;
+    const w = t.split(/\s+/)[0].replace(/[:,]$/, '');
+    return w.length > 13 ? w.slice(0, 12) + '.' : w;
+  };
+  function insignia(titulo, { area = '', ruta = false, tam = 120 } = {}) {
+    const fondo = ruta ? '#F5C400' : colorArea(area);
+    const tinta = ruta ? '#0F2B40' : '#FFFFFF';
+    const txt = corto(titulo);
+    const fs = txt.length > 10 ? 15 : txt.length > 7 ? 18 : 22;
+    const hex = (r) => [0, 1, 2, 3, 4, 5].map((i) => { const a = Math.PI / 3 * i - Math.PI / 2; return `${60 + r * Math.cos(a)},${60 + r * Math.sin(a)}`; }).join(' ');
+    return `<svg class="insignia" viewBox="0 0 120 120" width="${tam}" height="${tam}" role="img" aria-label="Insignia: ${esc(titulo)}" xmlns="http://www.w3.org/2000/svg">
+      <polygon points="${hex(58)}" fill="${fondo}"/>
+      <polygon points="${hex(50)}" fill="none" stroke="${tinta}" stroke-opacity=".55" stroke-width="1.5"/>
+      <text x="60" y="38" text-anchor="middle" font-family="Barlow, Arial, sans-serif" font-size="8" font-weight="700" letter-spacing="1" fill="${tinta}">${ruta ? 'RUTA COMPLETA' : 'ACADEMIA GAFRAGO'}</text>
+      <text x="60" y="${64 + fs / 3}" text-anchor="middle" font-family="'Barlow Condensed', Arial Narrow, sans-serif" font-size="${fs}" font-weight="700" fill="${tinta}">${esc(txt)}</text>
+      <polygon points="60,80 68,88 60,96 52,88" fill="${ruta ? '#0F2B40' : '#F5C400'}"/>
+    </svg>`;
+  }
+  // Descarga la insignia como imagen PNG para compartir (WhatsApp, LinkedIn…)
+  function descargarInsignia(svg, nombre) {
+    const img = new Image();
+    const limpio = svg.replace(/class="insignia"/, '').replace(/width="\d+" height="\d+"/, 'width="600" height="600"');
+    img.onload = () => {
+      const cv = Object.assign(document.createElement('canvas'), { width: 600, height: 600 });
+      const ctx = cv.getContext('2d'); ctx.drawImage(img, 0, 0, 600, 600);
+      cv.toBlob((b) => {
+        const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(b), download: `Insignia_${nombre.replace(/[^\w-]+/g, '_')}.png` });
+        a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+      });
+    };
+    img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(limpio);
+  }
+
+  // =================================================================
+  //  RUTAS DE FORMACIÓN
+  // =================================================================
+  // Estado de cada ruta para el alumno: qué cursos aprobó y si ya tiene el certificado
+  function armarRutas(rutas, cursos, certs = [], certsRuta = [], insc = []) {
+    const porId = Object.fromEntries(cursos.map((c) => [c.id, c]));
+    const cert = Object.fromEntries(certs.map((k) => [k.curso_id, k]));
+    const ins = Object.fromEntries(insc.map((i) => [i.curso_id, i]));
+    return rutas.filter((r) => r.activa !== false).map((r) => {
+      const lista = (r.ruta_cursos || []).slice().sort((a, b) => a.orden - b.orden)
+        .map((rc) => ({ c: porId[rc.curso_id], k: cert[rc.curso_id], i: ins[rc.curso_id] })).filter((x) => x.c);
+      const aprobados = lista.filter((x) => x.k && x.k.estado === 'emitido').length;
+      return { r, lista, aprobados, total: lista.length, horas: lista.reduce((t, x) => t + (+x.c.carga_horaria || 0), 0),
+        completa: lista.length > 0 && aprobados === lista.length, certificado: certsRuta.find((k) => k.ruta_id === r.id) || null };
+    });
+  }
+
+  function estadoEnRuta(x) {
+    if (x.k) return x.k.estado === 'emitido' ? '<span class="chip chip-ok">Aprobado</span>' : '<span class="chip chip-pendiente">Certificado en revisión</span>';
+    if (x.i) return estadoInsc(x.i) === 'pendiente' ? '<span class="chip chip-pendiente">Solicitada</span>'
+      : vigente(x.i) ? '<span class="chip chip-curso">En curso</span>' : '<span class="chip chip-vencido">Sin terminar</span>';
+    return '<span class="chip chip-gris">Sin empezar</span>';
+  }
+
+  async function vistaRutas() {
+    cargando();
+    const uid = estado.sesion?.user?.id;
+    const [rutas, cursos, certs, certsRuta, insc] = await Promise.all([
+      API.rutas(), API.cursos(),
+      uid ? API.misCertificados().catch(() => []) : [], uid ? API.misCertificadosRuta().catch(() => []) : [],
+      uid ? API.misInscripciones().catch(() => []) : [],
+    ]);
+    const lista = armarRutas(rutas, cursos, certs, certsRuta, insc);
+    pintar(`${avisoCuenta()}<div class="envoltura bloque">
+      <h1 class="titulo-grande">Rutas de formación</h1>
+      <p class="bajada">Recorridos de varios cursos en orden, pensados para una función. Al aprobar todos los cursos de una ruta
+        obtenés un <strong>certificado de ruta</strong> y una insignia especial.</p>
+      <div class="rutas">${lista.map((x) => `
+        <article class="panel ruta-tarjeta" id="ruta-${esc(x.r.slug)}">
+          <div class="ruta-cab">
+            ${insignia(x.r.titulo, { ruta: true, tam: 64 })}
+            <div>
+              <h2 class="titulo-seccion">${esc(x.r.titulo)}</h2>
+              <p class="curso-meta">${x.total} cursos · ${x.horas} h${x.r.para_quien ? ` · ${esc(x.r.para_quien)}` : ''}</p>
+            </div>
+          </div>
+          <p>${esc(x.r.descripcion)}</p>
+          ${uid ? `<div class="ruta-avance">${barra(x.total ? Math.round((100 * x.aprobados) / x.total) : 0)}
+            <span>${x.aprobados} de ${x.total} cursos aprobados</span></div>` : ''}
+          <ol class="ruta-cursos">${x.lista.map((y, k) => `
+            <li><span class="ruta-num">${k + 1}</span><a href="#/curso/${esc(y.c.slug)}">${esc(y.c.titulo)}</a>
+              <span class="ruta-estado">${uid ? estadoEnRuta(y) : `<small>${y.c.carga_horaria} h</small>`}</span></li>`).join('')}
+          </ol>
+          ${x.certificado ? `<div class="acciones"><button class="boton boton-senal" type="button" data-pdf-ruta="${x.r.id}">Descargar certificado de ruta</button>
+              <a class="boton boton-claro" href="#/certificados">Ver mis insignias</a></div>`
+            : x.completa ? `<div class="acciones"><button class="boton boton-senal" type="button" data-emitir-ruta="${x.r.id}">Obtener el certificado de ruta</button></div>`
+            : ''}
+        </article>`).join('')}
+      </div>
+    </div>`);
+    $main.querySelectorAll('[data-emitir-ruta]').forEach((b) => b.onclick = async () => {
+      b.disabled = true; b.textContent = 'Emitiendo…';
+      try { await API.emitirCertificadoRuta(b.dataset.emitirRuta); avisar('¡Ruta completa! Ya podés descargar tu certificado.'); vistaRutas(); }
+      catch (e) { avisar(e.message, 'error'); b.disabled = false; b.textContent = 'Obtener el certificado de ruta'; }
+    });
+    $main.querySelectorAll('[data-pdf-ruta]').forEach((b) => b.onclick = () =>
+      descargarCertificadoRuta(lista.find((x) => x.r.id === b.dataset.pdfRuta).certificado, b));
+  }
+
+  async function descargarCertificadoRuta(k, boton) {
+    const txt = boton.textContent;
+    boton.disabled = true; boton.textContent = 'Generando PDF…';
+    try {
+      await Certificado.descargar({ codigo: k.codigo, nombre: k.nombre, curso: k.ruta_titulo, carga_horaria: k.carga_horaria,
+        nota: null, emitido_en: k.emitido_en, ruta: true, modulos: (k.cursos || []).slice().sort((a, b) => a.orden - b.orden) });
+    } catch (e) { avisar('No se pudo generar el PDF: ' + e.message, 'error'); }
+    finally { boton.disabled = false; boton.textContent = txt; }
+  }
+
+  // =================================================================
+  //  REPASO ESPACIADO
+  // =================================================================
+  const repasoListo = (r) => !r.hecho_en && new Date(r.disponible_en) <= new Date();
+
+  async function vistaRepaso(id) {
+    if (!requiereSesion()) return;
+    cargando();
+    const lista = await API.misRepasos();
+    const r = lista.find((x) => x.id === id);
+    if (!r) return error(new Error('No encontramos ese repaso.'));
+    const volver = '<p class="volver"><a href="#/certificados">Mis certificados</a></p>';
+    if (r.hecho_en) {
+      return pintar(`<div class="envoltura angosta bloque">${volver}<div class="panel">
+        <h1 class="titulo-grande">Repaso ${r.numero === 1 ? 'de la semana' : 'del mes'} hecho</h1>
+        <p>${esc(r.curso)}: respondiste bien <strong>${r.correctas} de ${r.total}</strong> el ${fecha(r.hecho_en)}.</p></div></div>`);
+    }
+    if (!repasoListo(r)) {
+      return pintar(`<div class="envoltura angosta bloque">${volver}<div class="panel">
+        <h1 class="titulo-grande">Repaso de ${esc(r.curso)}</h1>
+        <p>Se habilita el <strong>${fecha(r.disponible_en)}</strong>. Te va a aparecer como recordatorio en la página de inicio.</p></div></div>`);
+    }
+    const it = await API.iniciarRepaso(id);
+    const resp = {};
+    pintar(`<div class="envoltura angosta bloque">${volver}
+      <div class="panel">
+        <h1 class="titulo-grande">Repaso: ${esc(it.curso)}</h1>
+        <p class="bajada">${it.numero === 1 ? 'Pasó una semana' : 'Pasó un mes'} desde que aprobaste. Cinco preguntas, sin tiempo y sin nota:
+          recordar sin mirar es la mejor forma de no olvidar. No cambia tu certificado.</p>
+      </div>
+      <form id="f-repaso" class="examen-form">
+        ${it.preguntas.map((p, k) => `
+          <fieldset class="pregunta">
+            <legend><span class="pregunta-num">Pregunta ${k + 1} de ${it.preguntas.length}</span>${esc(p.enunciado)}</legend>
+            ${p.opciones.map((o) => `<label class="opcion"><input type="radio" name="${p.id}" value="${o.i}"><span>${esc(o.texto)}</span></label>`).join('')}
+          </fieldset>`).join('')}
+        <div class="examen-entrega"><p class="form-error" role="alert"></p>
+          <button class="boton boton-senal" type="submit">Ver cómo me fue</button></div>
+      </form>
+    </div>`);
+    const f = document.getElementById('f-repaso');
+    f.addEventListener('change', (ev) => { if (ev.target.type === 'radio') resp[ev.target.name] = Number(ev.target.value); });
+    f.onsubmit = (ev) => { ev.preventDefault(); enviar(f, async () => {
+      const x = await API.entregarRepaso(id, resp);
+      const mal = x.detalle.filter((d) => !d.ok);
+      pintar(`<div class="envoltura angosta bloque">${volver}
+        <div class="panel resultado ${x.correctas >= 4 ? 'resultado-ok' : ''}">
+          <p class="resultado-nota"><span>${x.correctas} de ${x.total}</span></p>
+          <h1 class="titulo-grande">${x.correctas === x.total ? '¡Lo recordás todo!' : x.correctas >= 3 ? 'Bien, quedó bastante' : 'Conviene repasar'}</h1>
+          ${mal.length ? `<p>Volvé a leer sobre estos temas:</p><ul class="lista-repasar">${mal.map((d) => `<li>${esc(d.enunciado)}</li>`).join('')}</ul>
+            <p class="nota">No mostramos la respuesta correcta para no adelantar las preguntas del examen a otros compañeros:
+            buscala en el material del curso${r.numero === 1 ? ' o esperá el repaso del mes' : ''}.</p>` : ''}
+          <div class="acciones"><a class="boton" href="#/aula/${esc(r.slug)}">Abrir el curso</a>
+            <a class="boton boton-claro" href="#/">Inicio</a></div>
+        </div></div>`);
+    }); };
+  }
+
+  // =================================================================
+  //  ENCUESTA DE CIERRE
+  // =================================================================
+  function formEncuesta(c, previa) {
+    const escala = (nombre, valor) => `<div class="escala" role="radiogroup">${[1, 2, 3, 4, 5].map((n) => `
+      <label><input type="radio" name="${nombre}" value="${n}" ${Number(valor) === n ? 'checked' : ''} required><span>${n}</span></label>`).join('')}</div>`;
+    return `<form class="panel formulario encuesta" id="f-encuesta">
+      <h2 class="titulo-seccion">${previa ? 'Tu opinión sobre el curso' : '¿Qué te pareció el curso?'}</h2>
+      <p class="nota">Un minuto. Sirve para mejorar los cursos y para mostrar a la jefatura para qué sirven. Es anónima para los demás alumnos.</p>
+      <fieldset class="campo"><legend>¿Te sirvió para tu trabajo? <small>(1 nada · 5 mucho)</small></legend>${escala('utilidad', previa?.utilidad)}</fieldset>
+      <fieldset class="campo"><legend>¿Vas a aplicar algo de lo que aprendiste? <small>(1 nada · 5 mucho)</small></legend>${escala('aplicara', previa?.aplicara)}</fieldset>
+      <label class="campo"><span>¿Qué le falta o qué cambiarías? (opcional)</span>
+        <textarea name="comentario" maxlength="1000" rows="3">${esc(previa?.comentario || '')}</textarea></label>
+      <p class="form-error" role="alert"></p>
+      <button class="boton boton-senal" type="submit">${previa ? 'Actualizar mi opinión' : 'Enviar'}</button>
+    </form>`;
+  }
+  function activarEncuesta(c, alGuardar) {
+    const f = document.getElementById('f-encuesta');
+    if (!f) return;
+    f.onsubmit = (ev) => { ev.preventDefault(); enviar(f, async (d) => {
+      await API.guardarEncuesta(c.id, Number(d.get('utilidad')), Number(d.get('aplicara')), d.get('comentario') || '');
+      avisar('¡Gracias por tu opinión!');
+      if (alGuardar) alGuardar(); else f.outerHTML = '<p class="panel nota">¡Gracias! Tu opinión quedó registrada.</p>';
+    }); };
+  }
+
+  async function vistaOpinar(slug) {
+    if (!requiereSesion()) return;
+    cargando();
+    const c = await API.curso(slug);
+    if (!c) return error(new Error('No encontramos ese curso.'));
+    const previa = (await API.misEncuestas()).find((e) => e.curso_id === c.id);
+    pintar(`<div class="envoltura angosta bloque">
+      <p class="volver"><a href="#/curso/${esc(slug)}">${esc(c.titulo)}</a></p>
+      ${formEncuesta(c, previa)}</div>`);
+    activarEncuesta(c, () => ir('#/'));
+  }
+
+  // =================================================================
+  //  CONSULTAS
+  // =================================================================
+  const leerVistas = () => leerLocal('consultas-vistas') || {};
+  const marcarVistas = (ids) => { const v = leerVistas(); const t = new Date().toISOString(); ids.forEach((id) => { v[id] = t; }); guardarLocal('consultas-vistas', v); };
+  const textoLibre = (t) => esc(t).replace(/\n/g, '<br>');
+
+  async function vistaConsultas(slug, query) {
+    if (!requiereSesion()) return;
+    cargando();
+    const c = await API.curso(slug);
+    if (!c) return error(new Error('No encontramos ese curso.'));
+    const esAdmin = !!estado.perfil?.es_admin;
+    const [insc, lista, mats] = await Promise.all([
+      API.misInscripciones().then((l) => l.find((i) => i.curso_id === c.id)),
+      API.consultas(c.id), API.materiales(c.id).catch(() => []),
+    ]);
+    if (!esAdmin && !vigente(insc)) return ir('#/curso/' + slug);
+    mats.sort((a, b) => a.modulos.orden - b.modulos.orden || a.orden - b.orden);
+    const materialPedido = new URLSearchParams(query || '').get('material');
+    const yo = estado.sesion.user.id;
+    const filtro = vistaConsultas.filtro || 'todas';
+    const visibles = lista.filter((q) => filtro === 'todas' || (filtro === 'mias' && q.usuario_id === yo) || (filtro === 'sin' && !q.respondida && !q.resuelta));
+
+    pintar(`<div class="envoltura angosta bloque">
+      <p class="volver"><a href="#/aula/${esc(slug)}">${esc(c.titulo)}</a></p>
+      <h1 class="titulo-grande">Consultas del curso</h1>
+      <p class="bajada">Preguntá tus dudas sobre el material. Responde el responsable y también pueden ayudar los compañeros del curso.</p>
+      <p class="aviso-bloque"><strong>No publiques</strong> datos personales, nombres de terceros ni información reservada o clasificada:
+        lo que escribas lo leen todos los inscriptos del curso.</p>
+      <form class="panel formulario" id="f-consulta">
+        <label class="campo"><span>Tu consulta</span><textarea name="texto" rows="3" required minlength="5" maxlength="2000"
+          placeholder="Contá qué intentaste y qué no te sale."></textarea></label>
+        <label class="campo"><span>Sobre qué material (opcional)</span><select name="material"><option value="">El curso en general</option>
+          ${mats.map((m) => `<option value="${m.id}" ${m.id === materialPedido ? 'selected' : ''}>Módulo ${m.modulos.orden} · ${esc(m.titulo)}</option>`).join('')}</select></label>
+        <p class="form-error" role="alert"></p>
+        <button class="boton boton-senal" type="submit">Publicar consulta</button>
+      </form>
+      <div class="filtros-consultas" role="group" aria-label="Filtrar consultas">
+        ${[['todas', `Todas (${lista.length})`], ['mias', 'Mis consultas'], ['sin', 'Sin responder']].map(([k, t]) =>
+          `<button type="button" class="filtro-area ${filtro === k ? 'activo' : ''}" data-filtro="${k}">${t}</button>`).join('')}
+      </div>
+      ${visibles.length ? visibles.map((q) => {
+        const mia = q.usuario_id === yo;
+        return `<article class="panel consulta ${q.oculta ? 'consulta-oculta' : ''}" id="c-${q.id}">
+          <p class="consulta-meta"><strong>${esc(q.autor || 'Alumno')}</strong> · ${fecha(q.creado_en)}
+            ${q.materiales ? ` · sobre <a href="#/aula/${esc(slug)}/${q.materiales.id}">${esc(q.materiales.titulo)}</a>` : ''}
+            ${q.respondida ? '<span class="chip chip-ok">Respondió el responsable</span>' : ''}
+            ${q.resuelta ? '<span class="chip chip-ok">Resuelta</span>' : ''}
+            ${q.oculta ? '<span class="chip chip-vencido">Oculta</span>' : ''}</p>
+          <p class="consulta-texto">${textoLibre(q.texto)}</p>
+          ${(q.respuestas || []).map((r) => `<div class="respuesta ${r.es_responsable ? 'respuesta-resp' : ''}">
+            <p class="consulta-meta"><strong>${esc(r.autor || 'Alumno')}</strong> · ${fecha(r.creado_en)}
+              ${(esAdmin || r.usuario_id === yo) ? `<button class="enlace-boton" type="button" data-borrar-resp="${r.id}">Borrar</button>` : ''}</p>
+            <p>${textoLibre(r.texto)}</p></div>`).join('')}
+          ${q.oculta ? '' : `<details class="responder"><summary>Responder</summary>
+            <form class="formulario" data-responder="${q.id}">
+              <label class="campo"><span class="sr">Respuesta</span><textarea name="texto" rows="2" required minlength="2" maxlength="2000"></textarea></label>
+              <p class="form-error" role="alert"></p><button class="boton boton-chico" type="submit">Enviar respuesta</button>
+            </form></details>`}
+          <div class="acciones-fila consulta-acciones">
+            ${(mia || esAdmin) && !q.resuelta ? `<button class="boton-chico" data-resuelta="${q.id}">Marcar como resuelta</button>` : ''}
+            ${esAdmin ? `<button class="boton-chico" data-ocultar="${q.id}">${q.oculta ? 'Mostrar' : 'Ocultar'}</button>` : ''}
+            ${mia || esAdmin ? `<button class="boton-chico" data-borrar="${q.id}">Borrar</button>` : ''}
+          </div>
+        </article>`; }).join('')
+      : '<p class="vacio-bloque">Todavía no hay consultas. ¡Animate a hacer la primera!</p>'}
+    </div>`);
+    marcarVistas(lista.map((q) => q.id));
+    const recargar = () => vistaConsultas(slug, '');
+    const f = document.getElementById('f-consulta');
+    f.onsubmit = (ev) => { ev.preventDefault(); enviar(f, async (d) => {
+      await API.crearConsulta(c.id, d.get('texto').trim(), d.get('material'));
+      avisar('Consulta publicada.'); recargar();
+    }); };
+    $main.querySelectorAll('[data-filtro]').forEach((b) => b.onclick = () => { vistaConsultas.filtro = b.dataset.filtro; vistaConsultas(slug, query); });
+    $main.querySelectorAll('[data-responder]').forEach((fr) => fr.onsubmit = (ev) => { ev.preventDefault(); enviar(fr, async (d) => {
+      await API.responder(fr.dataset.responder, d.get('texto').trim()); avisar('Respuesta enviada.'); recargar();
+    }); });
+    const accion = (sel, fn) => $main.querySelectorAll(sel).forEach((b) => b.onclick = async () => {
+      b.disabled = true;
+      try { await fn(b); recargar(); if (esAdmin) actualizarContador(); } catch (e) { avisar(e.message, 'error'); b.disabled = false; }
+    });
+    accion('[data-resuelta]', (b) => API.actualizarConsulta(b.dataset.resuelta, { resuelta: true }));
+    accion('[data-ocultar]', (b) => { const q = lista.find((x) => x.id === b.dataset.ocultar); return API.actualizarConsulta(q.id, { oculta: !q.oculta }); });
+    $main.querySelectorAll('[data-borrar]').forEach((b) => b.onclick = async () => {
+      if (b.dataset.confirmar !== '1') { b.dataset.confirmar = '1'; b.textContent = 'Confirmar: borrar'; b.classList.add('boton-chico-peligro'); return; }
+      b.disabled = true;
+      try { await API.borrarConsulta(b.dataset.borrar); avisar('Consulta borrada.'); recargar(); if (esAdmin) actualizarContador(); } catch (e) { avisar(e.message, 'error'); b.disabled = false; }
+    });
+    accion('[data-borrar-resp]', (b) => API.borrarRespuesta(b.dataset.borrarResp));
+    if (materialPedido) f.querySelector('textarea').focus();
+  }
+
+  // =================================================================
+  //  RECORDATORIOS (página de inicio del alumno)
+  // =================================================================
+  async function recordatorios(cursos, insc) {
+    const uid = estado.sesion?.user?.id;
+    if (!uid || estado.perfil?.es_admin) return [];
+    const [reps, certs, encs, mias, rutas, certsRuta] = await Promise.all([
+      API.misRepasos().catch(() => []), API.misCertificados().catch(() => []), API.misEncuestas().catch(() => []),
+      API.misConsultas(uid).catch(() => []), API.rutas().catch(() => []), API.misCertificadosRuta().catch(() => []),
+    ]);
+    const porId = Object.fromEntries(cursos.map((c) => [c.id, c]));
+    const items = [];
+    reps.filter(repasoListo).forEach((r) => items.push({ tipo: 'repaso', texto: `Repaso de <strong>${esc(r.curso)}</strong>: 5 preguntas, unos 3 minutos`, href: `#/repaso/${r.id}`, boton: 'Hacer el repaso' }));
+    const vistas = leerVistas();
+    mias.filter((q) => (vistas[q.id] ? new Date(q.actualizada) > new Date(vistas[q.id]) : q.respondida))
+      .forEach((q) => items.push({ tipo: 'consulta', texto: `Tu consulta en <strong>${esc(q.cursos?.titulo || '')}</strong> tiene respuestas nuevas`, href: `#/consultas/${esc(q.cursos?.slug || '')}`, boton: 'Leer' }));
+    armarRutas(rutas, cursos, certs, certsRuta, insc).filter((x) => x.completa && !x.certificado)
+      .forEach((x) => items.push({ tipo: 'ruta', texto: `¡Completaste la ruta <strong>${esc(x.r.titulo)}</strong>!`, href: '#/rutas', boton: 'Obtener el certificado' }));
+    insc.filter((i) => vigente(i) && !certs.some((k) => k.curso_id === i.curso_id) && diasRestantes(i.vence_en) <= 7).forEach((i) => {
+      const d = diasRestantes(i.vence_en);
+      items.push({ tipo: 'vence', texto: `Tu acceso a <strong>${esc(porId[i.curso_id]?.titulo || i.cursos?.titulo || '')}</strong> vence ${d <= 1 ? 'mañana' : `en ${d} días`}`, href: `#/aula/${esc(i.cursos?.slug || porId[i.curso_id]?.slug)}`, boton: 'Continuar' });
+    });
+    const opinadas = new Set(encs.map((e) => e.curso_id));
+    certs.filter((k) => !opinadas.has(k.curso_id)).slice(0, 2).forEach((k) => items.push({ tipo: 'opinion', texto: `Contanos qué te pareció <strong>${esc(k.curso_titulo)}</strong> (1 minuto)`, href: `#/opinar/${esc(k.cursos?.slug || '')}`, boton: 'Opinar' }));
+    return items.slice(0, 6);
+  }
+
+  function bloqueRecordatorios(items) {
+    if (!items.length) return '';
+    return `<section class="envoltura recordatorios" aria-label="Recordatorios">
+      <h2 class="titulo-seccion">Para hacer</h2>
+      <ul>${items.map((x) => `<li class="rec rec-${x.tipo}"><span>${x.texto}</span><a class="boton boton-chico" href="${x.href}">${x.boton}</a></li>`).join('')}</ul>
+    </section>`;
+  }
+
+  function bloqueRutasInicio(rutas, cursos) {
+    const lista = armarRutas(rutas, cursos);
+    if (!lista.length) return '';
+    return `<section class="envoltura bloque" id="rutas-inicio">
+      <div class="seccion-cabecera"><h2 class="titulo-seccion">Rutas de formación</h2><a class="boton boton-claro" href="#/rutas">Ver todas las rutas</a></div>
+      <p class="nota">Varios cursos en orden para una función, con certificado de ruta al completarlos.</p>
+      <div class="rutas-mini">${lista.map((x) => `
+        <a class="ruta-mini" href="#/rutas">${insignia(x.r.titulo, { ruta: true, tam: 44 })}
+          <span><strong>${esc(x.r.titulo)}</strong><small>${x.total} cursos · ${x.horas} h</small></span></a>`).join('')}</div>
+    </section>`;
+  }
+
+  // =================================================================
+  //  BÚSQUEDA
+  // =================================================================
+  const normalizar = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const textoPlano = (md) => String(md || '').replace(/<[^>]+>/g, ' ').replace(/[#*_`>|\[\]()!-]+/g, ' ').replace(/\s+/g, ' ');
+  function activarBuscadorAula(slug, mats) {
+    const input = document.getElementById('aula-buscar');
+    const $res = document.getElementById('aula-resultados');
+    if (!input) return;
+    const indice = mats.map((m) => { const plano = textoPlano(m.titulo + '. ' + (m.contenido || '')); return { m, plano, n: normalizar(plano) }; });
+    input.oninput = () => {
+      const q = normalizar(input.value.trim());
+      if (q.length < 3) { $res.innerHTML = ''; $res.hidden = true; return; }
+      const hallados = indice.filter((x) => x.n.includes(q)).slice(0, 8);
+      $res.hidden = false;
+      $res.innerHTML = hallados.length ? hallados.map((x) => {
+        const i = x.n.indexOf(q); const a = Math.max(0, i - 40);
+        const trozo = x.plano.slice(a, i + q.length + 60);
+        const j = i - a;
+        return `<li><a href="#/aula/${esc(slug)}/${x.m.id}"><strong>${esc(x.m.titulo)}</strong>
+          <small>${a ? '…' : ''}${esc(trozo.slice(0, j))}<mark>${esc(trozo.slice(j, j + q.length))}</mark>${esc(trozo.slice(j + q.length))}…</small></a></li>`;
+      }).join('') : '<li class="vacio">No aparece en este curso.</li>';
+    };
+  }
+
+  // =================================================================
+  //  PANEL: CONSULTAS Y OPINIONES
+  // =================================================================
+  function pintarConsultasAdmin(lista) {
+    const sin = lista.filter((q) => !q.respondida && !q.resuelta && !q.oculta);
+    const resto = lista.filter((q) => !sin.includes(q));
+    const fila = (q) => `<tr>
+      <td class="nw">${fecha(q.creado_en)}</td><td>${esc(q.cursos?.titulo || '')}</td><td>${esc(q.autor)}</td>
+      <td>${esc(q.texto.length > 140 ? q.texto.slice(0, 140) + '…' : q.texto)}</td>
+      <td class="nw">${(q.respuestas || []).length}</td>
+      <td><a class="boton-chico" href="#/consultas/${esc(q.cursos?.slug || '')}">Ver y responder</a></td></tr>`;
+    const tabla = (l) => `<div class="tabla-envoltura"><table class="tabla">
+      <thead><tr><th>Fecha</th><th>Curso</th><th>Autor</th><th>Consulta</th><th>Resp.</th><th><span class="sr">Acciones</span></th></tr></thead>
+      <tbody>${l.map(fila).join('')}</tbody></table></div>`;
+    pintar(`<div class="envoltura bloque">
+      <h1 class="titulo-grande">Panel del responsable</h1>
+      ${pestanasAdmin('cons')}
+      <section class="seccion-panel">
+        <h2 class="titulo-seccion">Sin responder (${sin.length})</h2>
+        <p class="nota">Consultas que todavía no respondiste ni se marcaron como resueltas. Podés ocultar las que tengan datos que no corresponde publicar.</p>
+        ${sin.length ? tabla(sin) : '<p class="vacio-bloque">No hay consultas esperando respuesta.</p>'}
+      </section>
+      ${resto.length ? `<details class="plegable"><summary>Respondidas, resueltas u ocultas (${resto.length})</summary>${tabla(resto)}</details>` : ''}
+    </div>`);
+  }
+
+  function pintarOpiniones(lista) {
+    const est = (n) => n == null ? '—' : `${String(n).replace('.', ',')} / 5`;
+    pintar(`<div class="envoltura bloque">
+      <h1 class="titulo-grande">Panel del responsable</h1>
+      ${pestanasAdmin('opi')}
+      <section class="seccion-panel">
+        <h2 class="titulo-seccion">Opinión de los alumnos</h2>
+        <p class="nota">Encuesta de cierre: se ofrece al aprobar cada curso. Útil para mejorar los cursos y para informar a la jefatura.</p>
+        ${lista && lista.length ? `<div class="tabla-envoltura"><table class="tabla">
+          <thead><tr><th>Curso</th><th>Respuestas</th><th>¿Le sirvió?</th><th>¿Lo va a aplicar?</th><th>Comentarios</th></tr></thead>
+          <tbody>${lista.map((x) => `<tr><td><strong>${esc(x.curso)}</strong></td><td>${x.respuestas}</td>
+            <td class="nw">${barra(Number(x.utilidad) * 20)} ${est(x.utilidad)}</td>
+            <td class="nw">${barra(Number(x.aplicara) * 20)} ${est(x.aplicara)}</td>
+            <td>${x.comentarios.length ? `<details><summary>${x.comentarios.length} comentario${x.comentarios.length === 1 ? '' : 's'}</summary>
+              <ul class="comentarios">${x.comentarios.map((k) => `<li>«${esc(k.texto)}» <small>${fecha(k.fecha)}</small></li>`).join('')}</ul></details>` : '—'}</td></tr>`).join('')}
+          </tbody></table></div>`
+        : '<p class="vacio-bloque">Todavía no hay opiniones. Se piden al aprobar cada curso.</p>'}
+      </section>
+    </div>`);
+  }
+
   // ---------- Panel de administración ----------
   const admin = {
     filas: [], certs: [], perfiles: [], cursos: [], filtro: { curso: '', estado: '', texto: '' },
@@ -1079,10 +1595,13 @@
     if (seccion === 'alumno') return vistaFicha(id);
     if (seccion === 'preguntas') return vistaPreguntas(id);
     cargando();
-    const [insc, prog, mats, intentos, certs, cursos, perfiles] = await Promise.all([
+    const [insc, prog, mats, intentos, certs, cursos, perfiles, pend, extra] = await Promise.all([
       API.adminInscripciones(), API.adminProgreso(), API.adminTotalMateriales(),
       API.adminIntentos(), API.adminCertificados(), API.cursos(), API.adminPerfiles(),
+      API.adminPendientes().catch(() => null),
+      seccion === 'consultas' ? API.adminConsultas() : seccion === 'opiniones' ? API.adminEncuestas() : null,
     ]);
+    admin.consPend = pend ? pend.consultas || 0 : 0;
     const cursoPor = Object.fromEntries(cursos.map((c) => [c.id, c]));
     const totalPorCurso = {};
     mats.filter((m) => m.tipo !== 'video').forEach((m) => { const k = m.modulos.curso_id; totalPorCurso[k] = (totalPorCurso[k] || 0) + 1; });
@@ -1118,6 +1637,8 @@
     });
     admin.certs = certs; admin.perfiles = perfiles; admin.cursos = cursos;
     admin.confirmar = null;
+    if (seccion === 'consultas') return pintarConsultasAdmin(extra || []);
+    if (seccion === 'opiniones') return pintarOpiniones(extra || []);
     ({ inscripciones: pintarAdmin, seguimiento: pintarSeguimiento, certificados: pintarCertificadosAdmin }[seccion] || pintarSolicitudes)();
   }
 
@@ -1132,6 +1653,8 @@
       ${tab('insc', '#/admin/inscripciones', 'Inscripciones', 0)}
       ${tab('seg', '#/admin/seguimiento', 'Seguimiento', 0)}
       ${tab('cert', '#/admin/certificados', 'Certificados', pendCert)}
+      ${tab('cons', '#/admin/consultas', 'Consultas', admin.consPend || 0)}
+      ${tab('opi', '#/admin/opiniones', 'Opiniones', 0)}
     </nav>`;
   }
 
@@ -1650,6 +2173,10 @@
         case 'examen': return await vistaExamen(p[1]);
         case 'certificados': return await vistaCertificados();
         case 'verificar': return await vistaVerificar(decodeURIComponent(p[1] || ''));
+        case 'rutas': return await vistaRutas();
+        case 'repaso': return await vistaRepaso(p[1]);
+        case 'opinar': return await vistaOpinar(p[1]);
+        case 'consultas': return await vistaConsultas(p[1], query);
         default: return error(new Error('Esa página no existe.'));
       }
     } catch (e) { error(e); }
@@ -1664,9 +2191,32 @@
     }
   }
 
+  // Franja "sin conexión" y envío de las marcas pendientes al volver la señal
+  function avisoRed() {
+    let el = document.getElementById('red-aviso');
+    if (!el) {
+      el = Object.assign(document.createElement('div'), { id: 'red-aviso', className: 'red-aviso', hidden: true });
+      el.setAttribute('role', 'status');
+      document.body.prepend(el);
+    }
+    const off = !navigator.onLine || API.sinConexion;
+    const n = API.marcasPendientes();
+    el.hidden = !off && !n;
+    el.textContent = off ? `Sin conexión: estás viendo lo guardado en este dispositivo.${n ? ` ${n} marca${n === 1 ? '' : 's'} de "visto" se envía${n === 1 ? '' : 'n'} al volver la señal.` : ''}`
+      : n ? `Enviando ${n} marca${n === 1 ? '' : 's'} de "visto"…` : '';
+  }
+  async function alVolverLaRed() {
+    const n = await API.sincronizar().catch(() => 0);
+    avisoRed();
+    if (n) { avisar(`Volvió la conexión: se guardaron ${n} marca${n === 1 ? '' : 's'} de "visto".`); enrutar(); }
+  }
+
   async function iniciar() {
     pintarMarca();
     if (API.configurado) {
+      API.alCambiarRed(avisoRed);
+      window.addEventListener('online', alVolverLaRed);
+      window.addEventListener('offline', avisoRed);
       await cargarSesion(await API.sesion());
       let ultimoUsuario = estado.sesion?.user.id ?? null;
       API.alCambiarSesion(async (evento, sesion) => {
@@ -1680,6 +2230,7 @@
     }
     window.addEventListener('hashchange', enrutar);
     enrutar();
+    if (API.configurado) { avisoRed(); alVolverLaRed(); }
   }
 
   iniciar();

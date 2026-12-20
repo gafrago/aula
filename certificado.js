@@ -102,7 +102,8 @@
   }
 
   /**
-   * datos = { codigo, nombre, curso, carga_horaria, nota, emitido_en, con_proyecto, modulos: [{orden, titulo}] }
+   * datos = { codigo, nombre, curso, carga_horaria, nota, emitido_en, con_proyecto, ruta, modulos: [{orden, titulo}] }
+   *   ruta = true: certificado de ruta (cada punto es un curso)
    */
   async function generar(datos) {
     await preparar();
@@ -139,7 +140,7 @@
 
     // título y alumno
     f('BarlowCondensed', 'bold'); doc.setFontSize(30); doc.setTextColor(...AZUL);
-    doc.text('Certificado de aprobación', X0, 58);
+    doc.text(datos.ruta ? 'Certificado de ruta de formación' : 'Certificado de aprobación', X0, 58);
     f('Barlow', 'normal'); doc.setFontSize(11.5); doc.setTextColor(...GRIS);
     doc.text('Se certifica que', X0, 68);
     f('BarlowCondensed', 'bold'); doc.setTextColor(...TINTA);
@@ -149,7 +150,7 @@
     // frase con el curso en negrita (en una o dos líneas)
     const nota = datos.nota != null ? `, con ${String(datos.nota).replace('.', ',')} % en el examen final` : '';
     const partes = [
-      ['normal', datos.con_proyecto ? 'completó la ruta y el proyecto final del curso ' : 'completó la ruta del curso '],
+      ['normal', datos.ruta ? 'aprobó todos los cursos de la ruta de formación ' : datos.con_proyecto ? 'completó la ruta y el proyecto final del curso ' : 'completó la ruta del curso '],
       ['bold', datos.curso],
       ['normal', `, ${datos.carga_horaria} horas${nota}.`],
     ];
@@ -164,8 +165,8 @@
 
     // ruta: un waypoint por módulo y el examen final
     const mods = (datos.modulos || []).slice(0, 8);
-    const puntos = mods.map((m) => ['Módulo ' + m.orden, m.titulo])
-      .concat([[datos.con_proyecto ? 'Examen y proyecto' : 'Examen final', datos.con_proyecto ? 'aprobados' : 'aprobado']]);
+    const puntos = mods.map((m) => [(datos.ruta ? 'Curso ' : 'Módulo ') + m.orden, m.titulo])
+      .concat(datos.ruta ? [['Ruta', 'completa']] : [[datos.con_proyecto ? 'Examen y proyecto' : 'Examen final', datos.con_proyecto ? 'aprobados' : 'aprobado']]);
     const ry = 122, rx0 = X0 + 18, rx1 = XF - 18;
     const paso = puntos.length > 1 ? (rx1 - rx0) / (puntos.length - 1) : 0;
     const px = (i) => puntos.length > 1 ? rx0 + i * paso : (rx0 + rx1) / 2;
