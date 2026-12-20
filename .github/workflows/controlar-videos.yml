@@ -1,0 +1,59 @@
+# Academia Gafrago · Control mensual de los videos de YouTube
+# Revisa si cada video sigue publicado y se puede ver dentro de la Academia.
+# El resultado aparece en el Panel > Mantenimiento.
+# Toma la dirección y la clave pública del config.js del sitio.
+name: Controlar videos
+
+on:
+  schedule:
+    - cron: '41 13 1 * *'   # el día 1 de cada mes, 10:41 hora argentina
+  workflow_dispatch:         # botón «Run workflow» para correrla a mano
+
+jobs:
+  videos:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Revisar videos
+        run: |
+          export SB_URL=$(grep -oP "SUPABASE_URL\s*:\s*['\"]\K[^'\"]+" config.js)
+          export SB_KEY=$(grep -oP "SUPABASE_ANON_KEY\s*:\s*['\"]\K[^'\"]+" config.js)
+          if [ -z "$SB_URL" ] || [ -z "$SB_KEY" ]; then echo "No encontré los datos en config.js"; exit 1; fi
+          node --input-type=module <<'JS'
+          const H = { apikey: process.env.SB_KEY, 'Content-Type': 'application/json' };
+          const rpc = async (f, cuerpo = {}) => {
+            const r = await fetch(`${process.env.SB_URL}/rest/v1/rpc/${f}`, { method: 'POST', headers: H, body: JSON.stringify(cuerpo) });
+            if (!r.ok) throw new Error(`${f}: ${r.status} ${await r.text()}`);
+            return r.json();
+          };
+          const espera = (ms) => new Promise((r) => setTimeout(r, ms));
+          const ids = await rpc('videos_a_controlar');
+          console.log(`Videos a revisar: ${ids.length}`);
+          const revisar = async (id) => {
+            for (let i = 0; i < 3; i++) {
+              try {
+                const u = 'https://www.youtube.com/oembed?format=json&url=' + encodeURIComponent('https://www.youtube.com/watch?v=' + id);
+                const r = await fetch(u);
+                if (r.status === 200) return { id, estado: 'ok', codigo: 200 };
+                if (r.status === 401 || r.status === 403) return { id, estado: 'bloqueado', codigo: r.status };
+                if (r.status === 404 || r.status === 400) return { id, estado: 'caido', codigo: r.status };
+              } catch (_) {}
+              await espera(3000);
+            }
+            return { id, estado: 'error', codigo: null };
+          };
+          const res = [];
+          for (const id of ids) { res.push(await revisar(id)); await espera(400); }
+          const n = await rpc('registrar_control_videos', { p_resultados: res });
+          const mal = res.filter((r) => r.estado === 'caido' || r.estado === 'bloqueado');
+          const err = res.filter((r) => r.estado === 'error');
+          const txt = [`## Control de videos`, ``, `- Revisados: ${n}`, `- Funcionan: ${res.length - mal.length - err.length}`,
+            `- Con problemas: ${mal.length}`, `- Sin respuesta de YouTube: ${err.length}`, ``,
+            ...mal.map((r) => `- ${r.estado === 'caido' ? 'Borrado o inexistente' : 'Privado o no se puede insertar'}: https://www.youtube.com/watch?v=${r.id}`),
+            ``, `El detalle (curso y material) está en la Academia: Panel > Mantenimiento.`].join('\n');
+          console.log(txt);
+          if (process.env.GITHUB_STEP_SUMMARY) (await import('node:fs')).appendFileSync(process.env.GITHUB_STEP_SUMMARY, txt + '\n');
+          JS
