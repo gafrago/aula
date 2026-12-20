@@ -366,6 +366,12 @@
     },
     async adminBorrarPregunta(id) { return ok(await sb.from('preguntas').delete().eq('id', id)); },
 
+    // ---------- Fase 6: videos y análisis de preguntas ----------
+    async adminVideos() { return ok(await sb.rpc('admin_videos')); },
+    async adminCambiarVideo(materialId, url) { return ok(await sb.rpc('admin_cambiar_video', { p_material: materialId, p_url: url })); },
+    async adminAnalisisPreguntas(cursoId) { return ok(await sb.rpc('admin_analisis_preguntas', { p_curso: cursoId })); },
+    async adminPreguntasARevisar() { return ok(await sb.rpc('admin_preguntas_a_revisar')); },
+
     // ---------- Administración ----------
     async adminPendientes() { return ok(await sb.rpc('admin_pendientes')); },
     async adminConsultas() {

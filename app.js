@@ -160,6 +160,12 @@
       const dl = pend.ultimo_latido ? haceDias(pend.ultimo_latido) : null;
       if (dl == null || dl > 4) recs.push({ tipo: 'alerta', texto: dl == null ? 'La señal automática que mantiene activa la base todavía no llegó' : `La señal automática no llega hace ${dl} días`, href: '#/admin/copia', boton: 'Revisar' });
       if (!pend.ultima_copia || haceDias(pend.ultima_copia) > 30) recs.push({ tipo: 'alerta', texto: pend.ultima_copia ? 'Hace más de un mes que no descargás la copia de seguridad' : 'Todavía no descargaste ninguna copia de seguridad', href: '#/admin/copia', boton: 'Descargar copia' });
+      if (pend.videos_problema) recs.push({ tipo: 'alerta', texto: `${pend.videos_problema} video${pend.videos_problema === 1 ? ' dejó' : 's dejaron'} de funcionar en los cursos`, href: '#/admin/copia', boton: 'Ver cuáles' });
+      const dv = pend.ultimo_control_videos ? haceDias(pend.ultimo_control_videos) : null;
+      if (dv == null || dv > 40) recs.push({ tipo: 'alerta', texto: dv == null ? 'El control mensual de videos todavía no corrió' : `El control de videos no corre hace ${dv} días`, href: '#/admin/copia', boton: 'Revisar' });
+      const rev = await API.adminPreguntasARevisar().catch(() => []);
+      const nrev = rev.reduce((t, x) => t + x.revisar, 0);
+      if (nrev) recs.push({ tipo: 'proyecto', texto: `${nrev} pregunta${nrev === 1 ? '' : 's'} de examen para revisar en ${rev.filter((x) => x.revisar).length} curso${rev.filter((x) => x.revisar).length === 1 ? '' : 's'}`, href: '#/admin/copia', boton: 'Ver' });
       if (pend.entregas) recs.push({ tipo: 'proyecto', texto: `${pend.entregas} proyecto${pend.entregas === 1 ? '' : 's'} para corregir`, href: '#/admin/entregas', boton: 'Corregir' });
     }
     const porCurso = Object.fromEntries(insc.map((i) => [i.curso_id, i]));
@@ -2054,7 +2060,10 @@
       </div>
       <p class="aviso-bloque">La copia tiene <strong>datos personales</strong> (Ley 25.326). Guardala en un pendrive o carpeta personal protegida.
         No la subas a sitios públicos ni la compartas.</p>
+      ${seccionVideos(admin.mant ? admin.mant[0] : null)}
+      ${seccionCalidadExamenes(admin.mant ? admin.mant[1] : [])}
     </div>`);
+    activarVideos();
     const bajar = async (boton, formato) => {
       const t = boton.textContent; boton.disabled = true; boton.textContent = 'Preparando…';
       try {
@@ -2253,11 +2262,93 @@
   // =================================================================
   //  FASE 5 · EDITOR DEL BANCO DE PREGUNTAS
   // =================================================================
+  // ---------- Fase 6: análisis de preguntas ----------
+  const ALERTAS = {
+    clave: ['Revisar la respuesta marcada', 'Una opción incorrecta se elige más que la correcta. Puede que la respuesta marcada esté mal, o que la pregunta sea ambigua.'],
+    confunde: ['Confunde a los que saben', 'La aciertan menos los que aprobaron que los que no. Suele pasar con preguntas ambiguas o con «trampa».'],
+    dificil: ['Muy difícil', 'La acierta el 30 % o menos. Revisá si el tema está bien explicado en el material.'],
+    facil: ['Muy fácil', 'La acierta el 95 % o más. No ayuda a distinguir quién aprendió: podés hacerla más exigente.'],
+    bien: ['Funciona bien', ''],
+    pocos: ['Pocas respuestas', 'Necesita al menos 5 respuestas para analizarse.'],
+  };
+  const pct = (a, b) => (b ? Math.round((a / b) * 100) : 0);
+  function bloqueAnalisis(p, a) {
+    const ops = p.opciones.map((o, k) => {
+      const n = a ? Number(a.elegidas[String(k)] || 0) : 0;
+      const pc = a ? pct(n, a.veces) : 0;
+      return `<li class="${k === p.correcta ? 'correcta' : ''}"><span class="op-texto">${esc(o)}${k === p.correcta ? ' <span class="chip chip-ok">Correcta</span>' : ''}</span>
+        ${a && a.veces ? `<span class="op-barra" title="${n} de ${a.veces}"><span style="width:${pc}%"></span></span><span class="op-pct">${pc} %</span>` : ''}</li>`;
+    }).join('');
+    if (!a) return `<ul class="opciones-analisis">${ops}</ul>`;
+    const [titulo, ayuda] = ALERTAS[a.alerta] || ['', ''];
+    return `<p class="analisis-linea"><span class="chip al-${a.alerta}">${titulo}</span>
+        Acierto <strong>${pct(a.aciertos, a.veces)} %</strong> en ${a.veces} respuesta${a.veces === 1 ? '' : 's'}${a.en_blanco ? ` · ${a.en_blanco} en blanco` : ''}
+        ${a.veces_aprob && a.veces_reprob ? ` · aprobados ${pct(a.aciertos_aprob, a.veces_aprob)} %, no aprobados ${pct(a.aciertos_reprob, a.veces_reprob)} %` : ''}</p>
+      ${ayuda && a.alerta !== 'bien' ? `<p class="nota analisis-ayuda">${ayuda}</p>` : ''}
+      <ul class="opciones-analisis">${ops}</ul>`;
+  }
+
+  // ---------- Fase 6: videos de YouTube ----------
+  function seccionVideos(v) {
+    if (!v) return '';
+    const dv = v.ultimo_control ? haceDias(v.ultimo_control) : null;
+    const est = dv == null ? 'mal' : v.problemas.length || dv > 40 ? 'mal' : 'bien';
+    const txt = dv == null ? 'El control mensual todavía no corrió. Activá la tarea «Controlar videos» en GitHub (ver el instructivo).'
+      : v.problemas.length ? `${v.problemas.length} video${v.problemas.length === 1 ? '' : 's'} con problemas (control ${dv === 0 ? 'de hoy' : `de hace ${dv} días`}).`
+      : `Los ${v.ok} videos funcionan (control ${dv === 0 ? 'de hoy' : `de hace ${dv} días`}).`;
+    return `<section class="panel estado-${est} seccion-videos">
+      <h2 class="titulo-seccion">Videos de YouTube</h2>
+      <p><strong>${txt}</strong></p>
+      <p class="nota">Una tarea de GitHub revisa los ${v.total} videos el día 1 de cada mes. Para revisarlos ahora: GitHub, pestaña Actions,
+        «Controlar videos», Run workflow.${v.sin_revisar ? ` Hay ${v.sin_revisar} sin revisar todavía.` : ''}</p>
+      ${v.problemas.length ? `<ul class="videos-problema">${v.problemas.map((p) => `<li>
+        <p><span class="chip ${p.estado === 'caido' ? 'chip-vencido' : 'chip-pendiente'}">${p.estado === 'caido' ? 'Borrado' : 'Privado o bloqueado'}</span>
+          <a href="https://www.youtube.com/watch?v=${esc(p.video_id)}" target="_blank" rel="noopener noreferrer">Abrir en YouTube</a></p>
+        ${(p.usos || []).map((u) => `<div class="video-uso"><p><strong>${esc(u.curso)}</strong> · módulo ${u.modulo} ·
+            <a href="#/aula/${esc(u.slug)}/${u.material_id}">${esc(u.material)}</a></p>
+          ${u.tipo === 'video' && !u.en_texto ? `<form class="video-cambiar" data-material="${u.material_id}">
+            <input name="url" type="url" required placeholder="Pegá el enlace del video de reemplazo (https://www.youtube.com/watch?v=…)" aria-label="Nuevo enlace">
+            <button class="boton-chico" type="submit">Reemplazar</button></form>`
+          : '<p class="nota">El enlace está dentro del texto de la lectura: avisá y se reemplaza en el material.</p>'}</div>`).join('')}
+      </li>`).join('')}</ul>
+      <p class="nota">Buscá en YouTube un video público sobre el mismo tema, en español, de una fuente confiable. Al reemplazarlo deja de figurar en esta lista.</p>` : ''}
+    </section>`;
+  }
+  function activarVideos() {
+    $main.querySelectorAll('form.video-cambiar').forEach((f) => { f.onsubmit = async (ev) => {
+      ev.preventDefault();
+      const b = f.querySelector('button'); b.disabled = true;
+      try {
+        await API.adminCambiarVideo(f.dataset.material, f.url.value.trim());
+        avisar('Video reemplazado. El próximo control lo va a revisar.');
+        vistaAdmin('copia');
+      } catch (e) { avisar(e.message, 'error'); b.disabled = false; }
+    }; });
+  }
+  function seccionCalidadExamenes(lista) {
+    const con = (lista || []).filter((x) => x.revisar || x.faciles);
+    return `<section class="panel seccion-videos">
+      <h2 class="titulo-seccion">Calidad de los exámenes</h2>
+      ${con.length ? `<div class="tabla-envoltura"><table class="tabla tabla-compacta"><thead><tr><th>Curso</th><th>Para revisar</th><th>Respuesta dudosa</th><th>Muy fáciles</th><th></th></tr></thead>
+        <tbody>${con.map((x) => `<tr><td>${esc(x.titulo)}</td><td>${x.revisar || '—'}</td><td>${x.clave ? `<strong class="texto-alerta">${x.clave}</strong>` : '—'}</td>
+          <td>${x.faciles || '—'}</td><td><a class="boton-chico" href="#/admin/preguntas/${esc(x.slug)}">Ver preguntas</a></td></tr>`).join('')}</tbody></table></div>`
+        : '<p>No hay preguntas para revisar. Se analizan a medida que los alumnos rinden.</p>'}
+    </section>`;
+  }
+
   async function vistaPreguntas(slug, editar) {
     cargando();
     const c = await API.curso(slug);
     if (!c) return error(new Error('No encontramos ese curso.'));
-    const [pregs, uso] = await Promise.all([API.adminPreguntas(c.id), API.adminUsoPreguntas(c.id).catch(() => ({}))]);
+    const [pregs0, uso, analisis] = await Promise.all([API.adminPreguntas(c.id), API.adminUsoPreguntas(c.id).catch(() => ({})),
+      API.adminAnalisisPreguntas(c.id).catch(() => ({}))]);
+    const orden = leerLocal('orden-preguntas') || 'revisar';
+    const PRIOR = { clave: 0, confunde: 1, dificil: 2, facil: 3, bien: 4, pocos: 5 };
+    const pregs = orden === 'revisar'
+      ? pregs0.slice().sort((a, b) => (PRIOR[(analisis[a.id] || {}).alerta] ?? 6) - (PRIOR[(analisis[b.id] || {}).alerta] ?? 6))
+      : pregs0;
+    const cuenta = (al) => pregs0.filter((p) => (analisis[p.id] || {}).alerta === al).length;
+    const nRevisar = cuenta('clave') + cuenta('confunde') + cuenta('dificil');
     const activas = pregs.filter((p) => p.activa !== false).length;
     const formPregunta = (p) => {
       const ops = p ? p.opciones.slice() : ['', '', '', ''];
@@ -2283,12 +2374,27 @@
         ${c.examen_intentos || 0} intentos${c.requiere_proyecto ? ', con proyecto final' : ''}.</p>
       ${activas < (c.examen_preguntas || 0) ? `<p class="aviso-bloque">Hay menos preguntas activas (${activas}) que las que sortea el examen (${c.examen_preguntas}). Cada examen va a tener ${activas}.</p>` : ''}
       <p class="nota">Las preguntas que ya salieron en algún examen no se pueden borrar (se perdería el registro): desactivalas.</p>
+      <section class="panel resumen-analisis">
+        <h2 class="titulo-seccion">Análisis de las preguntas</h2>
+        ${Object.keys(analisis).length ? `<ul class="analisis-totales">
+          <li class="al-clave"><strong>${cuenta('clave')}</strong> respuesta posiblemente mal marcada</li>
+          <li class="al-confunde"><strong>${cuenta('confunde')}</strong> confunden a los que aprueban</li>
+          <li class="al-dificil"><strong>${cuenta('dificil')}</strong> muy difíciles</li>
+          <li class="al-facil"><strong>${cuenta('facil')}</strong> muy fáciles</li>
+          <li class="al-bien"><strong>${cuenta('bien')}</strong> funcionan bien</li>
+          <li class="al-pocos"><strong>${pregs0.length - Object.values(analisis).filter((a) => a.alerta !== 'pocos').length}</strong> con pocas respuestas todavía</li></ul>
+          <p class="nota">Se calcula con todos los exámenes entregados. Una pregunta necesita al menos 5 respuestas para analizarse.
+            Si corregís la respuesta marcada, las notas ya puestas no cambian.</p>`
+          : '<p class="nota">Todavía nadie rindió este examen. El análisis aparece cuando haya exámenes entregados.</p>'}
+        <label class="orden-preguntas">Mostrar: <select id="sel-orden"><option value="revisar" ${orden === 'revisar' ? 'selected' : ''}>Primero las que hay que revisar</option>
+          <option value="original" ${orden === 'original' ? 'selected' : ''}>En el orden del banco</option></select></label>
+      </section>
       <div class="acciones"><button class="boton" type="button" id="btn-nueva">+ Agregar pregunta</button></div>
       <div id="nueva"></div>
       <ol class="banco-preguntas">${pregs.map((p) => `
         <li data-id="${p.id}" class="${p.activa === false ? 'inactiva' : ''}">
           <p class="banco-enunciado">${esc(p.enunciado)} ${p.activa === false ? '<span class="chip chip-gris">Inactiva</span>' : ''}</p>
-          <ul>${p.opciones.map((o, k) => `<li class="${k === p.correcta ? 'correcta' : ''}">${esc(o)}${k === p.correcta ? ' <span class="chip chip-ok">Correcta</span>' : ''}</li>`).join('')}</ul>
+          ${bloqueAnalisis(p, analisis[p.id])}
           <p class="banco-acciones"><small>${uso[p.id] ? `Salió en ${uso[p.id]} examen${uso[p.id] === 1 ? '' : 'es'}` : 'Todavía no salió'}</small>
             <button type="button" class="enlace-boton" data-editar>Editar</button>
             <button type="button" class="enlace-boton" data-activar>${p.activa === false ? 'Activar' : 'Desactivar'}</button>
@@ -2297,6 +2403,7 @@
       </ol>
     </div>`);
     const recargar = () => vistaPreguntas(slug);
+    document.getElementById('sel-orden').onchange = (ev) => { guardarLocal('orden-preguntas', ev.target.value); recargar(); };
     const activarForm = (f, p) => {
       const lista = f.querySelector('.editor-opciones');
       const renumerar = () => lista.querySelectorAll('li').forEach((li, k) => { li.querySelector('[type=radio]').value = k; li.querySelector('[name=op]').placeholder = `Opción ${k + 1}`; });
@@ -2376,7 +2483,8 @@
       API.adminIntentos(), API.adminCertificados(), API.cursos(), API.adminPerfiles(),
       API.adminPendientes().catch(() => null),
       seccion === 'consultas' ? API.adminConsultas() : seccion === 'opiniones' ? Promise.all([API.adminEncuestas(), API.adminImpacto().catch(() => [])])
-        : seccion === 'entregas' ? API.adminEntregas() : null,
+        : seccion === 'entregas' ? API.adminEntregas()
+        : seccion === 'copia' ? Promise.all([API.adminVideos().catch(() => null), API.adminPreguntasARevisar().catch(() => [])]) : null,
     ]);
     admin.consPend = pend ? pend.consultas || 0 : 0;
     admin.pend = pend || {};
@@ -2419,7 +2527,7 @@
     if (seccion === 'opiniones') return pintarOpiniones(extra ? extra[0] : [], extra ? extra[1] : []);
     if (seccion === 'entregas') return pintarEntregasAdmin(extra || []);
     if (seccion === 'informe') return pintarInforme();
-    if (seccion === 'copia') return pintarCopia();
+    if (seccion === 'copia') { admin.mant = extra || [null, []]; return pintarCopia(); }
     ({ inscripciones: pintarAdmin, seguimiento: pintarSeguimiento, certificados: pintarCertificadosAdmin }[seccion] || pintarSolicitudes)();
   }
 
@@ -2439,7 +2547,7 @@
       ${tab('ent', '#/admin/entregas', 'Proyectos', (admin.pend && admin.pend.entregas) || 0)}
       ${tab('opi', '#/admin/opiniones', 'Opiniones', 0)}
       ${tab('inf', '#/admin/informe', 'Informe', 0)}
-      ${tab('copia', '#/admin/copia', 'Copia', copiaVieja() ? '!' : 0)}
+      ${tab('copia', '#/admin/copia', 'Mantenimiento', copiaVieja() || (admin.pend && admin.pend.videos_problema) ? '!' : 0)}
     </nav>`;
   }
 
