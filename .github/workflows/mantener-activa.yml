@@ -1,0 +1,28 @@
+# Academia Gafrago · Mantiene activa la base de datos de Supabase
+# El plan gratuito pausa el proyecto si pasa una semana sin actividad.
+# Esta tarea le da una señal cada 3 días. No guarda ni lee datos de nadie.
+# Toma la dirección y la clave pública del config.js del sitio.
+name: Mantener activa la base
+
+on:
+  schedule:
+    - cron: '23 12 */3 * *'   # cada 3 días, 09:23 hora argentina
+  workflow_dispatch:           # botón «Run workflow» para probarla a mano
+
+jobs:
+  latido:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Señal a Supabase
+        run: |
+          URL=$(grep -oP "SUPABASE_URL\s*:\s*['\"]\K[^'\"]+" config.js)
+          KEY=$(grep -oP "SUPABASE_ANON_KEY\s*:\s*['\"]\K[^'\"]+" config.js)
+          if [ -z "$URL" ] || [ -z "$KEY" ]; then echo "No encontré los datos en config.js"; exit 1; fi
+          for i in 1 2 3; do
+            if curl -fsS -X POST "$URL/rest/v1/rpc/latido" -H "apikey: $KEY" -H "Content-Type: application/json" -d '{}'; then
+              echo; echo "Señal enviada"; exit 0
+            fi
+            echo "Reintento $i…"; sleep 60
+          done
+          echo "No se pudo dar la señal: revisá en Supabase si el proyecto está pausado"; exit 1
