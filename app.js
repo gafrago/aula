@@ -178,7 +178,7 @@
       const activos = cursos.filter((c) => vigente(porCurso[c.id]));
       const mats = await Promise.all(activos.map((c) => API.materiales(c.id).catch(() => [])));
       activos.forEach((c, k) => {
-        const lista = mats[k].slice().sort((x, y) => x.modulos.orden - y.modulos.orden || x.orden - y.orden);
+        const lista = mats[k].filter((m) => m.tipo !== 'video').sort((x, y) => x.modulos.orden - y.modulos.orden || x.orden - y.orden);
         const hechos = lista.filter((m) => vistos.has(m.id));
         const ultimo = hechos.reduce((t, m) => (vistos.get(m.id) > t ? vistos.get(m.id) : t), '');
         const completos = new Set(c.modulos.filter((mo) => {
@@ -474,16 +474,17 @@
     // ordenar material por módulo y orden
     mats.sort((a, b) => a.modulos.orden - b.modulos.orden || a.orden - b.orden);
     const vistos = new Set(prog.map((p) => p.material_id));
-    const actual = mats.find((m) => m.id === materialId) || mats.find((m) => !vistos.has(m.id)) || mats[0];
+    const actual = mats.find((m) => m.id === materialId) || mats.find((m) => m.tipo !== 'video' && !vistos.has(m.id)) || mats[0];
     if (!actual) {
       return pintar(`<div class="envoltura angosta"><div class="panel"><h1 class="titulo-seccion">${esc(c.titulo)}</h1>
         <p>El material de este curso se está preparando. Volvé pronto.</p></div></div>`);
     }
     const idx = mats.indexOf(actual);
     const ant = mats[idx - 1], sig = mats[idx + 1];
-    const pct = Math.round((mats.filter((m) => vistos.has(m.id)).length / mats.length) * 100);
+    const oblig = mats.filter((m) => m.tipo !== 'video'); // los videos son complementarios
+    const pct = Math.round((oblig.filter((m) => vistos.has(m.id)).length / (oblig.length || 1)) * 100);
     const modsCompletos = new Set(c.modulos
-      .filter((mo) => { const de = mats.filter((m) => m.modulo_id === mo.id); return de.length && de.every((m) => vistos.has(m.id)); })
+      .filter((mo) => { const de = oblig.filter((m) => m.modulo_id === mo.id); return de.length && de.every((m) => vistos.has(m.id)); })
       .map((mo) => mo.id));
 
     const modoResp = !!estado.perfil?.es_admin && !vigente(insc);
@@ -1084,9 +1085,9 @@
     ]);
     const cursoPor = Object.fromEntries(cursos.map((c) => [c.id, c]));
     const totalPorCurso = {};
-    mats.forEach((m) => { const k = m.modulos.curso_id; totalPorCurso[k] = (totalPorCurso[k] || 0) + 1; });
+    mats.filter((m) => m.tipo !== 'video').forEach((m) => { const k = m.modulos.curso_id; totalPorCurso[k] = (totalPorCurso[k] || 0) + 1; });
     const vistosPor = {}, ultimoVisto = {};
-    prog.forEach((p) => {
+    prog.filter((p) => p.materiales?.tipo !== 'video').forEach((p) => {
       const k = p.usuario_id + '|' + p.materiales.modulos.curso_id;
       vistosPor[k] = (vistosPor[k] || 0) + 1;
       ultimoVisto[k] = maxFecha(ultimoVisto[k], p.completado_en);

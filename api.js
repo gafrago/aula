@@ -154,10 +154,10 @@
         .order('inscripto_en', { ascending: false }));
     },
     async adminProgreso() {
-      return ok(await sb.from('progreso').select('usuario_id, completado_en, materiales(modulos(curso_id))'));
+      return ok(await sb.from('progreso').select('usuario_id, completado_en, materiales(tipo, modulos(curso_id))'));
     },
     async adminTotalMateriales() {
-      return ok(await sb.from('materiales').select('id, modulos(curso_id)'));
+      return ok(await sb.from('materiales').select('id, tipo, modulos(curso_id)'));
     },
     async adminActualizarInscripcion(id, cambios) {
       return ok(await sb.from('inscripciones').update(cambios).eq('id', id).select().single());
