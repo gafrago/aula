@@ -3,6 +3,9 @@
 // =====================================================================
 (function () {
   const C = window.CONFIG;
+  // Áreas del catálogo: las de marca.js y, al final, las nuevas que todavía no figuren ahí
+  const AREAS_NUEVAS = ['Telecomunicaciones'];
+  const listaAreas = () => { const b = C.AREAS || []; return [...b, ...AREAS_NUEVAS.filter((a) => !b.includes(a))]; };
   const M = C.MARCA;
   const $main = document.getElementById('contenido');
   const estado = { sesion: null, perfil: null };
@@ -169,7 +172,7 @@
       if (pend.entregas) recs.push({ tipo: 'proyecto', texto: `${pend.entregas} proyecto${pend.entregas === 1 ? '' : 's'} para corregir`, href: '#/admin/entregas', boton: 'Corregir' });
     }
     const porCurso = Object.fromEntries(insc.map((i) => [i.curso_id, i]));
-    const AREAS = C.AREAS || [];
+    const AREAS = listaAreas();
     const posArea = (a) => (AREAS.indexOf(a) + 1) || 999;
     cursos.sort((a, b) => posArea(a.area) - posArea(b.area) || (a.orden_catalogo ?? 999) - (b.orden_catalogo ?? 999));
     const grupos = [];
@@ -1157,8 +1160,8 @@
   // =================================================================
   //  INSIGNIAS
   // =================================================================
-  const COLORES_AREA = ['#2E6F95', '#1F7A5A', '#0F2B40', '#6B4FA0', '#A3562B', '#3C6E2F', '#7A2E3A', '#4A5A68', '#8A6D1E'];
-  const colorArea = (area) => { const k = (C.AREAS || []).indexOf(area); return k < 0 ? '#4A5A68' : COLORES_AREA[k % COLORES_AREA.length]; };
+  const COLORES_AREA = ['#2E6F95', '#1F7A5A', '#0F2B40', '#6B4FA0', '#A3562B', '#3C6E2F', '#7A2E3A', '#4A5A68', '#8A6D1E', '#0E7C86'];
+  const colorArea = (area) => { const k = listaAreas().indexOf(area); return k < 0 ? '#4A5A68' : COLORES_AREA[k % COLORES_AREA.length]; };
   // Texto corto para el centro de la insignia: "Excel 2", "Correo", "IA 1"…
   const corto = (titulo) => {
     const t = String(titulo || '').replace(/^Ruta:\s*/, '');
