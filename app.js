@@ -4,7 +4,7 @@
 (function () {
   const C = window.CONFIG;
   // Áreas del catálogo: las de marca.js y, al final, las nuevas que todavía no figuren ahí
-  const AREAS_NUEVAS = ['Telecomunicaciones'];
+  const AREAS_NUEVAS = ['Telecomunicaciones', 'Linux y software libre'];
   const listaAreas = () => { const b = C.AREAS || []; return [...b, ...AREAS_NUEVAS.filter((a) => !b.includes(a))]; };
   const M = C.MARCA;
   const $main = document.getElementById('contenido');
@@ -1160,7 +1160,7 @@
   // =================================================================
   //  INSIGNIAS
   // =================================================================
-  const COLORES_AREA = ['#2E6F95', '#1F7A5A', '#0F2B40', '#6B4FA0', '#A3562B', '#3C6E2F', '#7A2E3A', '#4A5A68', '#8A6D1E', '#0E7C86'];
+  const COLORES_AREA = ['#2E6F95', '#1F7A5A', '#0F2B40', '#6B4FA0', '#A3562B', '#3C6E2F', '#7A2E3A', '#4A5A68', '#8A6D1E', '#0E7C86', '#9C2F6B'];
   const colorArea = (area) => { const k = listaAreas().indexOf(area); return k < 0 ? '#4A5A68' : COLORES_AREA[k % COLORES_AREA.length]; };
   // Texto corto para el centro de la insignia: "Excel 2", "Correo", "IA 1"…
   const corto = (titulo) => {
